@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.env
+.env.*
+.DS_Store
+*.log
+coverage/
+*.tsbuildinfo
+.magic-perler-canvas/
+access.json
+update-status.json
+create-*
+*.pem
+*.key
+*.zip

@@ -1,0 +1,57 @@
+{
+  "mode": "preview",
+  "ops": [
+    {
+      "kind": "grid",
+      "x": 0,
+      "y": 0,
+      "legend": {
+        "O": "C12",
+        "b": "D22",
+        "W": "C20",
+        "w": "C17",
+        "S": "C24",
+        "I": "H2",
+        "R": "F13",
+        "r": "F7",
+        "Y": "A17",
+        "y": "A6",
+        "f": "A1",
+        "P": "D25"
+      },
+      "rows": [
+        "...........OOOOOOOOO...........",
+        "........OOObbbbbbbbbOOO........",
+        "......OObbbbbbbIbbbbbbbOO......",
+        ".....ObbbbfIbbbbbbbObbbbbO.....",
+        "....ObbbffIbbbbbbbOOObbfbbO....",
+        "...ObbbffIbbbfbbbOIRrObfbbbO...",
+        "..ObbbbffIbbbbbbOIRRRrObbSbbO..",
+        "..ObYbbfffIbbbbOIRRRRrrObbbbO..",
+        ".ObbbbbYffffIbOOOOOOOOOOObIbbO.",
+        ".ObbbbbbbbbbbbbOyOYYYObObbbbPO.",
+        ".OPPPPPPPPPffYYOYOfIfOYYYfffPO.",
+        "OPPPPPffYYYYYYYOyOYYYObOYYYfffO",
+        "OPPffYYYYffffPOOObbbbbOOOOYYffO",
+        "OfYYffffPPPPPPPOOOOOOOOOOPPPffO",
+        "OPPPPPSPPPPPPPPOIIIIISSOPPPPPPO",
+        "OPPPPPPPPPPPPPPOIIfYISSOPPPPPPO",
+        "OWWWWWPPPPPPPPPOIIyYISSOPPWWWWO",
+        "OWWWWWWWWWWWWWOIRRRRRRrrOWWWWWO",
+        "OwWWwwwWWWWwwWOIRRRRRRrrOWwwwWO",
+        "ObbbbbbbbbbbbbORRRRRRrrrObbbbbO",
+        ".OWWbbWffWWbbOIIIIIISSSSSOWWbO.",
+        ".ObbbbyyyybbbOIIIOOOISSSSObWWO.",
+        ".OWWbbWWffbbOOIIIOYyISbOOOOWbO.",
+        "..OWWWWwwOOObbOOOObOOOOObbbOO..",
+        "..OwIIWOOWwIIwObbOOOOObbObbbO..",
+        "...ObWWWWOOObWWOOObbbOWWWwwO...",
+        "....ObbbbbbbWWWwwWWWbbbWWbO....",
+        ".....OObbbWWbbbbbbbWbbbbOO.....",
+        "......OObbbbbwwbbbbbbbbOO......",
+        "........OOObbOOOOObbOOO........",
+        "...........OOOOOOOOO..........."
+      ]
+    }
+  ]
+}

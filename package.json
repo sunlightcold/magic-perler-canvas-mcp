@@ -1,0 +1,38 @@
+{
+  "name": "magic-perler-canvas-mcp",
+  "version": "0.1.0-preview.2",
+  "private": true,
+  "type": "module",
+  "description": "让本机 AI 助手通过 MCP 在幻彩拼豆网页编辑器中新建画布、绘制和修改拼豆图纸。",
+  "engines": {
+    "node": ">=22.16"
+  },
+  "canvasCompatibility": {
+    "minimumHelperVersion": "0.1.0-preview.2",
+    "supportedProtocols": ["canvas.v1"]
+  },
+  "scripts": {
+    "build": "esbuild src/cli.mts --bundle --platform=node --target=node22 --packages=external --format=esm --outfile=dist/cli.mjs",
+    "build:release": "node scripts/build-release.mjs",
+    "lint": "node scripts/check-source.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "pretest": "npm run build",
+    "test": "node --test --test-concurrency=1 test/connection.test.mjs test/stdio.test.mjs test/updates.test.mjs",
+    "test:release": "npm run build:release && node --test test/release.test.mjs",
+    "test:codex": "npm run build:release && node --test test/codex-install.test.mjs",
+    "prepare:release": "node scripts/build-release.mjs --update-manifest",
+    "check": "npm run lint && npm run typecheck && npm test && npm run test:release"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.5.0",
+    "ws": "8.23.2",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
+    "@types/node": "22",
+    "@types/ws": "8",
+    "esbuild": "0.28.1",
+    "typescript": "5.9.3"
+  }
+}

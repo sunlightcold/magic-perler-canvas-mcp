@@ -1,0 +1,33 @@
+{
+  "name": "magic-perler-canvas-mcp",
+  "version": "0.1.0-preview.2",
+  "tag": "v0.1.0-preview.2",
+  "transport": "stdio",
+  "asset": "magic-perler-canvas-mcp-0.1.0-preview.2.mjs",
+  "sha256": "7970498a9cd534337f61e932fa8c8228c6eb4a6e1a2837afd56036afd97dbd20",
+  "node": ">=22.16",
+  "command": "node",
+  "args": [
+    "<verified-absolute-path>",
+    "serve"
+  ],
+  "canvasCompatibility": {
+    "minimumHelperVersion": "0.1.0-preview.2",
+    "supportedProtocols": [
+      "canvas.v1"
+    ]
+  },
+  "serverName": "perler_canvas",
+  "requiresUserPairing": true,
+  "tools": [
+    "canvas_create",
+    "canvas_inspect",
+    "canvas_palette",
+    "canvas_read",
+    "canvas_render",
+    "canvas_draw",
+    "canvas_commit",
+    "canvas_history",
+    "canvas_result"
+  ]
+}
