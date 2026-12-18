@@ -23,7 +23,11 @@ test('stdio lists only the canvas tools before connecting and rejects out-of-sco
     'canvas_commit', 'canvas_connect', 'canvas_create', 'canvas_draw', 'canvas_draw_3d', 'canvas_history', 'canvas_inspect',
     'canvas_layer', 'canvas_palette', 'canvas_read', 'canvas_read_3d', 'canvas_render', 'canvas_render_3d', 'canvas_result',
   ]);
-  const operations = tools.find(tool => tool.name === 'canvas_draw_3d').inputSchema.properties.ops.items.oneOf;
+  const spatial = tools.find(tool => tool.name === 'canvas_draw_3d');
+  assert.match(spatial.description, /model/);
+  assert.deepEqual(spatial.inputSchema.properties.model.required, ['name']);
+  assert.deepEqual(spatial.inputSchema.properties.model.properties.placement.enum, ['center', 'world']);
+  const operations = spatial.inputSchema.properties.ops.items.oneOf;
   const panel = operations.find(op => op.properties.kind.const === 'panel');
   assert.deepEqual(panel.required.slice().sort(), ['kind', 'legend', 'origin', 'plane', 'rows']);
   assert.equal(panel.additionalProperties, false);
@@ -64,6 +68,27 @@ test('stdio lists only the canvas tools before connecting and rejects out-of-sco
     assert.doesNotMatch(JSON.stringify(result), /private-project-id|https:|\.mjs|\.ts/);
   }
   assert.deepEqual(readdirSync(site.home), []);
+});
+
+test('model layout is limited to panels or an explicit selection, and rejects unsafe labels', async t => {
+  const site = sandbox();
+  t.after(site.remove);
+  const { call, close } = await site.connect();
+  t.after(close);
+  const panel = { kind: 'panel', plane: 'xz', origin: [0,0,0], rows: ['a'], legend: { a: 'A1' } };
+  const group = { kind: 'group', ids: ['n111111111111', 'n222222222222'] };
+  const draw = async (model, ops = [panel, panel]) => (await call('canvas_draw_3d', {
+    requestId: 'layout', canvasId: 'test', expectedRevision: 0, mode: 'preview', ops, model,
+  })).structuredContent.code;
+  const model = { name: '小猫', partNames: ['猫脸', null] };
+  assert.equal(await draw(model), 'NOT_CONNECTED');
+  assert.equal(await draw({ ...model, placement: 'world' }, [group]), 'NOT_CONNECTED');
+  assert.equal(await draw(model, [panel, group]), 'INVALID_INPUT');
+  assert.equal(await draw({ name: '猫' }, [{ ...group, ids: group.ids.slice(0, 1) }]), 'INVALID_INPUT');
+  for (const patch of [{ name: ' ' }, { name: 'a\nb' }, { partNames: ['a'] }, { partNames: ['a', ' a '] },
+    { partNames: [null, 'a'.repeat(65)] }, { placement: 'corner' }, { project: 'other' }]) {
+    assert.equal(await draw({ ...model, ...patch }), 'INVALID_INPUT');
+  }
 });
 
 test('rejects untrusted origins and has no manual pairing command', t => {

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { spatialAxis, spatialPoint, spatialCode, spatialRef, spatialView } from './protocol/spatial.ts';
-import { LIMITS, ensure, identifier, layerAction, paletteSystem, publicErrorCode, rectSchema, type CanvasResult, type ToolCall } from './shared.mts';
+import { LIMITS, ensure, identifier, layerAction, modelLabel, paletteSystem, publicErrorCode, rectSchema, type CanvasResult, type ToolCall } from './shared.mts';
 
 const count = z.int().nonnegative();
 const cell = z.string().regex(/^[\p{L}\p{N}_#-]{1,64}$/u);
@@ -38,7 +38,15 @@ const scene = current.extend({
   undoOperationId: identifier.nullable(), redoOperationId: identifier.nullable(),
   limits: z.strictObject({ maxBytes: count, maxCells: count, maxOps: count, maxSceneCells: count }),
 });
-const spatialWrite = write.extend({ kind: z.literal('3d'), changedCells: count, beadDelta: z.int(), parts: count });
+const model = z.strictObject({
+  name: modelLabel, partNames: z.array(modelLabel).min(1).max(128),
+  ids: z.array(spatialRef).min(1).max(128), groupId: spatialRef.nullable(),
+  offset: z.array(z.int().min(-254).max(254)).length(3),
+}).refine(({ ids, groupId, partNames }) => ids.length === partNames.length && new Set(ids).size === ids.length &&
+  (ids.length === 1 ? groupId === null : groupId !== null && !ids.includes(groupId)));
+const spatialWrite = write.extend({
+  kind: z.literal('3d'), changedCells: count, beadDelta: z.int(), parts: count, model: model.optional(),
+});
 const sceneApplied = spatialWrite.extend({ status: z.literal('applied'), operationId: identifier });
 const sceneDraw = z.union([sceneApplied, spatialWrite.extend({ status: z.literal('no_change') }),
   spatialWrite.extend({ status: z.literal('previewed'), previewId: identifier, expiresInMs: count })]);
@@ -100,6 +108,17 @@ export function checkedReply(request: ToolCall, value: unknown, canvasId: string
   }
   if (snapshot && ('kind' in snapshot || 'board' in snapshot || 'changedCells' in snapshot)) {
     ensure(('kind' in snapshot) === (kind === '3d'), 'SCOPE_DENIED');
+  }
+  if (request.name === 'canvas_draw_3d') {
+    const { ops, model } = request.args;
+    const received = snapshot && 'model' in snapshot ? snapshot.model : undefined;
+    ensure(model?.name === received?.name, 'SCOPE_DENIED');
+    if (!model || !received) return data;
+    const selection = ops[0].kind === 'group' ? ops[0].ids : undefined;
+    ensure((model.placement !== 'world' || received.offset.every(n => n === 0)) &&
+      received.ids.length === (selection?.length ?? ops.length) &&
+      received.ids.every((id, i) => (!selection || selection[i] === id) &&
+        (!model.partNames?.[i] || model.partNames[i] === received.partNames[i])), 'SCOPE_DENIED');
   }
   if ('view' in data) {
     ensure((request.name === 'canvas_read_3d' || request.name === 'canvas_render_3d') &&

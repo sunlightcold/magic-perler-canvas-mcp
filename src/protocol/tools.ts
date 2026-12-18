@@ -23,6 +23,13 @@ export const layerAction = z.enum([
 ]);
 
 const editorKind = z.enum(['2d', '3d']).optional();
+export const modelLabel = z.string().trim().min(1).max(64).regex(/^[^\p{Cc}\p{Cf}]+$/u);
+const model = z.strictObject({
+  name: modelLabel,
+  placement: z.enum(['center', 'world']).optional(),
+  partNames: z.array(modelLabel.nullable()).min(1).max(128).optional(),
+});
+export type SpatialModel = z.infer<typeof model>;
 
 export const schemas = {
   canvas_connect: z.strictObject({
@@ -53,7 +60,15 @@ export const schemas = {
     limit: z.int().min(1).max(1024).optional(), previewId: identifier.optional(),
   }),
   canvas_render_3d: current.extend({ view: spatialView, previewId: identifier.optional() }),
-  canvas_draw_3d: mutation.extend({ mode: z.enum(['preview', 'apply']), ops: spatialOps }),
+  canvas_draw_3d: mutation.extend({
+    mode: z.enum(['preview', 'apply']), ops: spatialOps, model: model.optional(),
+  }).refine(({ ops, model }) => {
+    if (!model) return true;
+    const count = ops.length === 1 && ops[0].kind === 'group' && ops[0].ids.length >= 2 ? ops[0].ids.length
+      : ops.every(op => op.kind === 'panel') ? ops.length : 0;
+    const names = model.partNames?.filter(name => name !== null) ?? [];
+    return count > 0 && (!model.partNames || model.partNames.length === count) && new Set(names).size === names.length;
+  }),
   canvas_commit: mutation.extend({ previewId: identifier }),
   canvas_history: mutation.extend({ action: z.enum(['undo', 'redo']), operationId: identifier.optional() }),
   canvas_result: z.strictObject({

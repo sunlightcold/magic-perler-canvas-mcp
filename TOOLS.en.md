@@ -20,7 +20,7 @@ The tools work on the connected canvas, including unsaved edits in the web edito
 | `canvas_draw` | `canvasId`, `expectedRevision`, `requestId`, `mode`, `ops` | `newLayer` | Draw directly with `apply`, or use `preview` when requested. Set `newLayer: true` to create and draw in a single undo step |
 | `canvas_read_3d` | `canvasId`, `expectedRevision`, `view` | `cursor`, `limit`, `previewId` | Page through `objects`, `cells`, or `check`. Default 256 items, maximum 1,024 |
 | `canvas_render_3d` | `canvasId`, `expectedRevision`, `view` | `previewId` | Model-only PNG in `iso`, `front`, `right`, or `top` view |
-| `canvas_draw_3d` | `canvasId`, `expectedRevision`, `requestId`, `mode`, `ops` | None | `apply` draws directly and `preview` stages the entire batch. Each batch is atomic |
+| `canvas_draw_3d` | `canvasId`, `expectedRevision`, `requestId`, `mode`, `ops` | `model` | Center, name and group a model. Use `apply` to draw or `preview` to review the batch |
 | `canvas_commit` | `canvasId`, `expectedRevision`, `requestId`, `previewId` | None | Apply a valid preview without resending the operations. Returns `applied` and an `operationId` |
 | `canvas_history` | `canvasId`, `expectedRevision`, `requestId`, `action` | `operationId` | `undo` or `redo` the latest step in this editor. Supply an ID to require a matching step |
 | `canvas_result` | `requestId` | `canvasId` or `scope` | Look up a request’s status and result. Provide exactly one of `scope: "create"` for creation or `canvasId` for other requests |
@@ -39,6 +39,10 @@ The tools work on the connected canvas, including unsaved edits in the web edito
 ## Draw in 3D
 
 Use `canvas_create({"kind":"3d","requestId":"start-3d"})` for a blank scene and wait for `ready`. For an open scene use `canvas_connect({"kind":"3d"})`, adding `editorRef` if supplied. Omitting `kind` selects 2D. After switching, read the new `canvasId` and `revision` with `canvas_inspect` and pick colors from `canvas_palette`.
+
+For a new model, pass `model: {"name":"Cat"}` alongside `ops` and use one `panel` per sheet. The editor centers the occupied beads on the 50 × 50 grid and rests the base at Z=0. It groups multiple parts under the model name and labels them by position and hole axis. To specify names in panel order, use `model: {"name":"Cat","partNames":["Face","Tail",null]}`. Each name can contain up to 64 characters. Use `null` for an automatic name.
+
+For live batches or existing parts, read `objects` with `canvas_read_3d`. Send `model` with one `group` operation listing only the chosen planar part `ids`. Names follow the order of `ids`. Set `model.placement` to `"world"` to keep positions. Omit `model` for direct world edits. The `model` receipt includes `groupId`, part `ids`, `partNames` and the translation `offset`. Undo restores the entire batch.
 
 Choose the front of the design first. Use one `panel` per connected sheet to fuse separately. Holes run perpendicular to the sheet. Use integer `[x,y,z]` coordinates from −127 to 127 with Z up. Columns and rows advance along the positive axes of the plane.
 

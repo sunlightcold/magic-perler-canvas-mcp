@@ -1,10 +1,10 @@
 {
   "name": "magic-perler-canvas-mcp",
-  "version": "0.1.0-preview.8",
-  "tag": "v0.1.0-preview.8",
+  "version": "0.1.0-preview.9",
+  "tag": "v0.1.0-preview.9",
   "transport": "stdio",
-  "asset": "magic-perler-canvas-mcp-0.1.0-preview.8.mjs",
-  "sha256": "79cafaba8d02152694f9f62a30040ac4d0b64847a74136344ffac9abd19d5905",
+  "asset": "magic-perler-canvas-mcp-0.1.0-preview.9.mjs",
+  "sha256": "93695be52af0122b0d70c7953d15726207409bd42c43675588381cc24b4d07c7",
   "node": ">=22.16",
   "command": "node",
   "args": [

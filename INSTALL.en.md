@@ -15,8 +15,10 @@ Install 幻彩拼豆 Canvas MCP from https://github.com/sunlightcold/magic-perle
 A prompt copied from **Canvas assistant** includes a reference to that editor tab.
 
 1. Check for `perler_canvas` in the current client. [Install it](INSTALL.en.md#manual-installation) if missing. If it is configured but its tools are unavailable, keep the editor tab open and reload the client.
-2. Check that `canvas_connect` accepts `editorRef`. For 3D, check that `canvas_draw_3d` supports `panel`. [Upgrade](INSTALL.en.md#check-for-updates-and-upgrade) if either required feature is missing.
+2. Check that `canvas_connect` accepts `editorRef`. For 3D, check that `canvas_draw_3d` supports `model`. [Upgrade](INSTALL.en.md#check-for-updates-and-upgrade) if either required feature is missing.
 3. Pass the 12 characters after `#` to `canvas_connect` as `editorRef`. For a 3D scene, include `kind: "3d"`. Confirm the connection with `canvas_inspect`. If the reference has expired, copy a fresh prompt from the original pattern.
+
+Prompts copied from a local 3D editor include `--origin-3d` and the local origin. Append both to `serve` for this session, keeping the exact hostname and port of the original tab. Omit them on the public site.
 
 ## Manual installation
 

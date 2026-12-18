@@ -15,8 +15,10 @@
 从「画布助手」复制的指令带有当前标签页的画布编号。
 
 1. 在当前客户端检查 `perler_canvas`。如果尚未配置，请先[安装](INSTALL.md#手动安装)。已配置但工具未加载时，保留编辑器标签页并重新加载客户端。
-2. 确认 `canvas_connect` 接受 `editorRef`。连接 3D 编辑器时，还需确认 `canvas_draw_3d` 支持 `panel`。缺少相应功能时请[升级](INSTALL.md#检查与升级)。
+2. 确认 `canvas_connect` 接受 `editorRef`。连接 3D 编辑器时，确认 `canvas_draw_3d` 支持 `model`。缺少相应功能时请[升级](INSTALL.md#检查与升级)。
 3. 将 `#` 后的 12 位字符作为 `editorRef` 传给 `canvas_connect`。连接 3D 时同时传 `kind: "3d"`。用 `canvas_inspect` 确认连接。编号失效时，从原图纸重新复制指令。
+
+从本机 3D 编辑器复制的指令会带上 `--origin-3d` 和本机地址。将这两个参数追加到本次 `serve` 命令后，保持主机名和端口与原标签页一致。使用官网时省略这两个参数。
 
 ## 手动安装
 

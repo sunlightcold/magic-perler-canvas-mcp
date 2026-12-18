@@ -20,7 +20,7 @@
 | `canvas_draw` | `canvasId`, `expectedRevision`, `requestId`, `mode`, `ops` | `newLayer` | 默认在当前层绘制。设 `newLayer: true` 把建层和绘制合为一步。用 `apply` 直接绘制，用户要求预览时用 `preview` |
 | `canvas_read_3d` | `canvasId`, `expectedRevision`, `view` | `cursor`, `limit`, `previewId` | 分页读取 `objects`、`cells` 或 `check`，默认每页 256 项，最多 1,024 项 |
 | `canvas_render_3d` | `canvasId`, `expectedRevision`, `view` | `previewId` | 仅渲染模型，支持 `iso`、`front`、`right` 和 `top` 视图 |
-| `canvas_draw_3d` | `canvasId`, `expectedRevision`, `requestId`, `mode`, `ops` | 无 | 直接绘制用 `apply`，试画用 `preview`。每批同步应用或整体取消 |
+| `canvas_draw_3d` | `canvasId`, `expectedRevision`, `requestId`, `mode`, `ops` | `model` | 新模型自动居中、命名和分组。直接绘制用 `apply`，试画用 `preview` |
 | `canvas_commit` | `canvasId`, `expectedRevision`, `requestId`, `previewId` | 无 | 应用有效预览，返回 `applied` 和 `operationId`。无需重发绘制指令 |
 | `canvas_history` | `canvasId`, `expectedRevision`, `requestId`, `action` | `operationId` | `undo` 或 `redo` 操作当前图纸的历史记录。指定编号时仅在栈顶匹配时执行 |
 | `canvas_result` | `requestId` | `canvasId` 或 `scope` | 查询原请求的状态和结果。新建图纸传 `scope: "create"`，其余请求传 `canvasId`，两者选一 |
@@ -39,6 +39,10 @@
 ## 直接绘制 3D 拼豆
 
 用 `canvas_create({"kind":"3d","requestId":"start-3d"})` 开空白工程，等到 `ready`。续画用 `canvas_connect({"kind":"3d"})`，指定标签页时加上 `editorRef`。省略 `kind` 默认进入 2D。切换后用 `canvas_inspect` 读取新画布的 `canvasId` 和 `revision`，从 `canvas_palette` 选色。
+
+新模型在 `ops` 同级传 `model: {"name":"小猫"}`，每片用一个 `panel`。编辑器按实际占格将整件作品放在 50 × 50 网格中央，底部落在 Z=0。多片自动归到同名组件下，零件按孔向和位置命名。可用 `partNames` 指定部位，例如 `model: {"name":"小猫","partNames":["猫脸","尾巴",null]}`。名称按零件顺序填写，每项最多 64 个字符，`null` 自动命名。
+
+分批绘制或整理已有零件时，先用 `canvas_read_3d` 读取 `objects`，再传 `model` 和单个 `group` 操作，`ids` 只列本次要整理的平面零件。名称与 `ids` 顺序一致。保留原位用 `model.placement: "world"`。省略 `model` 时按世界坐标编辑。回执中的 `model` 返回组件编号 `groupId`、零件编号 `ids`、名称 `partNames` 和平移量 `offset`。一次撤销还原整批。
 
 先确定作品正面。每张能独立熨烫的连通片用一个 `panel`，圆孔垂直于该片。坐标 `[x,y,z]` 为 −127 到 127 的整数，Z 向上。列和行沿平面两轴正向递增。
 

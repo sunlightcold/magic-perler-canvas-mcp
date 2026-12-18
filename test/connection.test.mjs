@@ -297,6 +297,50 @@ test('does not launch a browser when another process holds the port', async () =
   }
 });
 
+test('sends a named model as one editor preview and validates its layout receipt', async t => {
+  const site = sandbox();
+  t.after(site.remove);
+  const { host, setup } = await connectEditor(site, { kind: '3d' });
+  t.after(host.close);
+  const { ws, channel } = await handshake(setup);
+  const stamp = { canvasId: 'model', revision: 1 };
+  ws.send(await channel.seal({ kind: 'ready3d', ...stamp, colorSystem: 'MARD' }));
+  await waitFor(async () => (await host.call('canvas_result', { canvasId: 'wrong', requestId: 'probe' }))
+    .structuredContent.code === 'SCOPE_DENIED');
+  const legend = { a: 'A1' };
+  const ops = [
+    { kind: 'panel', plane: 'xz', origin: [-3, 0, 6], rows: ['.aaaa..', '.aa....'], legend },
+    { kind: 'panel', plane: 'xy', origin: [-2, 1, 6], rows: ['aaaa', 'aaaa', 'aaaa'], legend },
+  ];
+  const args = { canvasId: stamp.canvasId, expectedRevision: 1, requestId: 'test', mode: 'preview', ops,
+    model: { name: '展示架' } };
+  const message = once(ws, 'message', { signal: AbortSignal.timeout(2500) });
+  const pending = host.call('canvas_draw_3d', args);
+  const request = await Promise.race([message.then(([frame]) => channel.open(String(frame))), pending]);
+  assert.equal(request.name, 'canvas_draw_3d', JSON.stringify(request.structuredContent));
+  assert.deepEqual(request.args, args);
+  const result = { ...stamp, requestId: 'test', status: 'previewed', previewId: 'trial', expiresInMs: 1000,
+    kind: '3d', total: 18, changedCells: 18, beadDelta: 18, parts: 2,
+    model: { name: '展示架', ids: ['n111111111111', 'n222222222222'], groupId: 'n333333333333',
+      partNames: ['正面', '底板'], offset: [25, 23, -6] } };
+  ws.send(await channel.seal({ kind: 'result', id: request.id, result }));
+  const preview = (await pending).structuredContent;
+  assert.equal(preview.previewId, 'trial');
+  assert.deepEqual(preview.model.offset, [25, 23, -6]);
+  assert.deepEqual(preview.model.partNames, ['正面', '底板']);
+  assert.equal(preview.model.name, '展示架');
+  for (const model of [undefined, { ...result.model, ids: [result.model.groupId, result.model.ids[0]] },
+    { ...result.model, name: 'unrequested' }, { ...result.model, project: 'unrequested' }]) {
+    const event = once(ws, 'message', { signal: AbortSignal.timeout(2500) });
+    const retry = host.call('canvas_draw_3d', args);
+    const frame = await channel.open(String((await event)[0]));
+    ws.send(await channel.seal({ kind: 'result', id: frame.id, result: { ...result, model } }));
+    const rejected = await retry;
+    assert.equal(rejected.structuredContent.code, 'SCOPE_DENIED');
+    assert.doesNotMatch(JSON.stringify(rejected), /unrequested/);
+  }
+});
+
 test('3D connection validates the requested view, hides unrelated metadata and rejects 2D commands', async t => {
   const site = sandbox();
   t.after(site.remove);
