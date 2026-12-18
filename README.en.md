@@ -10,16 +10,15 @@ Give your AI an idea or a reference image. It can draw a bead pattern from scrat
 
 ## Install with one prompt
 
-Send this to Codex or Claude Code.
+Already in the editor? Choose **Canvas assistant → Copy for AI**, paste into Codex or Claude Code, and add what you want to draw. Your AI can install MCP if needed and connect to that canvas.
+
+To install separately, send this message.
 
 ```text
 Install 幻彩拼豆 Canvas MCP from https://github.com/sunlightcold/magic-perler-canvas-mcp
 ```
 
-After installation, run the [pairing command](INSTALL.en.md#first-time-pairing) in your terminal. The code is valid for 90 seconds.
-
-- **Start a new canvas.** Include `--allow-create` when pairing. Once you have the code, ask your AI to create a pattern and enter the code on the page that opens.
-- **Continue a pattern.** Open it in the editor, select **Connect assistant**, enter the code, and choose a layer.
+Once installed, tell your AI what to draw. New patterns open automatically. To continue a pattern, open it in your default browser.
 
 ## Prompts to try
 
@@ -32,7 +31,13 @@ Create a 31×31 bead pattern of a red and white lighthouse by the sea, with a su
 **Draw from a reference**
 
 ```text
-Turn this photo into a 104×104 bead pattern. Keep the person’s silhouette and expression, and simplify the background.
+Draw the cat in this photo as a 48×48 bead pattern. Keep the markings on its face and the shape of its ears. Leave the background empty.
+```
+
+**Build a 3D model**
+
+```text
+Start a new 3D scene and make a cat that slots into a base. Give it a white chest and a tail that curls up to the right.
 ```
 
 **Edit the current pattern**

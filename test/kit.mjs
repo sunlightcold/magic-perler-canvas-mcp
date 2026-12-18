@@ -16,11 +16,12 @@ export async function waitFor(check, timeout = 15000) {
   throw Error('Timeout waiting for ' + check.toString().slice(0, 120));
 }
 
-export async function testHost() {
+export async function testHost(origin) {
   const root = join(import.meta.dirname, '..');
-  const outfile = join(root, 'dist/test-host.mjs');
+  const outfile = join(root, origin ? 'dist/test-site-host.mjs' : 'dist/test-host.mjs');
   await build({ absWorkingDir: root, entryPoints: ['test/host.mts'], outfile, platform: 'node', bundle: true,
-    target: 'node22', packages: 'external', format: 'esm' });
+    target: 'node22', packages: 'external', format: 'esm',
+    define: { 'process.env.CANVAS_TEST_ORIGIN': origin ? JSON.stringify(origin) : 'undefined' } });
   return outfile;
 }
 

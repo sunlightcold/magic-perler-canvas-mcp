@@ -2,36 +2,62 @@
 
 **简体中文** · [English](TOOLS.en.md)　|　[首页](README.md) · [安装指南](INSTALL.md) · [开发与测试](VERIFICATION.md)
 
-画布工具操作当前连接的图纸，能读到编辑器中尚未保存的修改。画布协议为 `canvas.v1`。通过 MCP 的 `tools/list` 获取工具说明和输入结构。
+画布工具操作当前连接的图纸，能读到编辑器中尚未保存的修改。画布协议为 `canvas.v2`。通过 MCP 的 `tools/list` 获取工具说明和输入结构。
 
-[工具一览](#工具一览) · [画一座灯塔](#画一座灯塔) · [绘制指令](#绘制指令) · [预览换色与撤销](#预览换色与撤销) · [错误处理](#错误处理)
+[工具一览](#工具一览) · [3D 绘制](#直接绘制-3d-拼豆) · [画一座灯塔](#画一座灯塔) · [绘制指令](#绘制指令) · [预览换色与撤销](#预览换色与撤销) · [错误处理](#错误处理)
 
 ## 工具一览
 
 | 工具 | 必填参数 | 可选或按条件填写 | 用法与返回值 |
 | --- | --- | --- | --- |
-| `canvas_create` | `requestId` | `width`, `height` | 新建本地空白画布。宽高同时省略时为 50 × 50 格，指定时均为 1 到 300 的整数。返回 `processing` 或 `ready` |
+| `canvas_connect` | 无 | `editorRef`, `kind` | 直接调用时连接最近使用的编辑器。复制的指令包含画布标识时，将 `#` 后的 12 位小写十六进制字符传入 `editorRef`。目标关闭或刷新后停止，不省略标识重试。收到 `processing` 后按 `retryAfterMs` 间隔查询 `canvas_inspect`，仅在 `connecting` 时继续轮询，最长 `expiresInMs`。 |
+| `canvas_create` | `requestId` | `width`, `height`, `kind` | 新建本地空白画布，已连接时自动切换到新画布。3D 传 `kind: "3d"` 并省略尺寸。2D 宽高同时省略时为 50 × 50 格，指定时均为 1 到 300 的整数。返回 `processing` 或 `ready` |
 | `canvas_inspect` | 无 | 无 | 传入 `{}`，获取状态、画布编号、修订号、尺寸、目标图层、操作限额和可撤销或重做的操作编号。暂停时只返回 `state: "paused"` |
 | `canvas_palette` | `canvasId`, `expectedRevision` | `cursor`, `limit` | 从 `colors` 读取色号和色值。将 `nextCursor` 作为下一页的 `cursor`，直到返回 `null`。每页默认 64 色，最多 128 色 |
 | `canvas_read` | `canvasId`, `expectedRevision`, `view`, `rect` | 无 | 读取矩形区域内的格子 `rows`、分色用量 `counts` 和总量 `total`。空格为 `null`，每次最多 4,096 格 |
 | `canvas_render` | `canvasId`, `expectedRevision`, `view` | `rect`, `previewId` | 查看画布或指定预览，返回尺寸、拼豆总量和透明 PNG。每格对应一个像素，每边最多 1,024 像素，压缩后最多 1 MiB |
-| `canvas_draw` | `canvasId`, `expectedRevision`, `requestId`, `mode`, `ops` | 无 | 用 `preview` 预览，或用 `apply` 直接绘制。返回 `previewed`、`applied` 或 `no_change` |
+| `canvas_layer` | `canvasId`, `expectedRevision`, `requestId`, `action` | `index`, `name` | 创建、选择或编辑像素图层，返回修订号和最新图层列表 |
+| `canvas_draw` | `canvasId`, `expectedRevision`, `requestId`, `mode`, `ops` | `newLayer` | 默认在当前层绘制。设 `newLayer: true` 把建层和绘制合为一步。用 `apply` 直接绘制，用户要求预览时用 `preview` |
+| `canvas_read_3d` | `canvasId`, `expectedRevision`, `view` | `cursor`, `limit`, `previewId` | 分页读取 `objects`、`cells` 或 `check`，默认每页 256 项，最多 1,024 项 |
+| `canvas_render_3d` | `canvasId`, `expectedRevision`, `view` | `previewId` | 仅渲染模型，支持 `iso`、`front`、`right` 和 `top` 视图 |
+| `canvas_draw_3d` | `canvasId`, `expectedRevision`, `requestId`, `mode`, `ops` | 无 | 直接绘制用 `apply`，试画用 `preview`。每批同步应用或整体取消 |
 | `canvas_commit` | `canvasId`, `expectedRevision`, `requestId`, `previewId` | 无 | 应用有效预览，返回 `applied` 和 `operationId`。无需重发绘制指令 |
-| `canvas_history` | `canvasId`, `expectedRevision`, `requestId`, `action`, `operationId` | 无 | 用 `undo` 撤销，或用 `redo` 重做。返回动作、操作编号和新的修订号 |
+| `canvas_history` | `canvasId`, `expectedRevision`, `requestId`, `action` | `operationId` | `undo` 或 `redo` 操作当前图纸的历史记录。指定编号时仅在栈顶匹配时执行 |
 | `canvas_result` | `requestId` | `canvasId` 或 `scope` | 查询原请求的状态和结果。新建图纸传 `scope: "create"`，其余请求传 `canvasId`，两者选一 |
 
 ### 读写画布
 
 - **画布与修订号**　从 `canvas_inspect` 取得 `canvasId` 和 `revision`，分别填入 `canvasId` 和 `expectedRevision`。每次修改成功后使用返回的新修订号。`canvasId` 只在本次连接中有效。
-- **目标图层**　`view: "target"` 读取绘制目标。`targetState` 为 `pending` 时按空层读取，第一次实际改动才创建新层。`ready` 表示图层就绪，`blocked` 表示暂时无法绘制。`view: "composite"` 读取所有可见图层合成的拼豆。
+- **目标图层**　`canvas_inspect.layers` 按从下到上的顺序列出像素层。索引从 0 开始，`active` 标识当前层。用 `view: "target"` 读取当前层，用 `view: "composite"` 读取可见拼豆。
+- **切层**　`canvas_layer` 的 `create` 在顶部新建并选中空白层，可指定 `name`。用 `select` 和 `index` 切层。其余操作默认作用于当前层，也可指定索引。操作完成后使用最新的图层列表和修订号。
+- **图层操作**　支持 `duplicate`、`rename`（需要 `name`）、`moveUp`、`moveDown`、`mergeDown`、`hide`、`show`、`lock`、`unlock`、`clear` 和 `remove`。目标被锁定或隐藏时，先解锁、显示或新建像素层。切换图层保持连接，不计入撤销历史。
+- **撤销与重做**　省略操作编号会操作编辑器栈顶，包括用户手绘。需要撤销某一笔时传入对应的 `operationId`，避免撤销后续修改。
 - **区域与色号**　左上角为 `(0,0)`，`x` 向右、`y` 向下。`rect` 使用整数坐标和尺寸，例如 `{"x":0,"y":0,"width":3,"height":2}`。范围应在画布内。色号取自当前色板，区分大小写。
 - **请求编号**　每次新建、预览或写入都使用唯一的 `requestId`，由 1 至 64 个英文字母、数字、下划线或连字符组成。查询结果或重试完全相同的请求时沿用原编号。
-- **返回格式**　`structuredContent` 和文本块中的 JSON 内容相同。`canvas_render` 另附一个 `image/png` 图片块。失败时检查 `isError`、`code` 和可选的 `field`。
+- **返回格式**　`structuredContent` 和文本块中的 JSON 内容相同。`canvas_render` 和 `canvas_render_3d` 另附一个 `image/png` 图片块。失败时检查 `isError`、`code` 和可选的 `field`。
+
+## 直接绘制 3D 拼豆
+
+用 `canvas_create({"kind":"3d","requestId":"start-3d"})` 开空白工程，等到 `ready`。续画用 `canvas_connect({"kind":"3d"})`，指定标签页时加上 `editorRef`。省略 `kind` 默认进入 2D。切换后用 `canvas_inspect` 读取新画布的 `canvasId` 和 `revision`，从 `canvas_palette` 选色。
+
+先确定作品正面。每张能独立熨烫的连通片用一个 `panel`，圆孔垂直于该片。坐标 `[x,y,z]` 为 −127 到 127 的整数，Z 向上。列和行沿平面两轴正向递增。
+
+| 零件 | `plane` | 列、行方向 | 孔向 |
+| --- | --- | --- | --- |
+| 正面、背面 | `xz` | X 向右，Z 从底往上 | Y |
+| 侧板 | `yz` | Y，Z 从底往上 | X |
+| 顶板、底板 | `xy` | X，Y | Z |
+
+1. 在 `canvas_draw_3d` 传入 `canvasId`、`expectedRevision`、新 `requestId` 和 `mode: "apply"`。一片带槽的前板可以写成 `ops: [{"kind":"panel","origin":[0,0,0],"plane":"xz","rows":["aa...aa","aaaaaaa","aaaaaaa"],"legend":{"a":"A1"}}]`。各行等宽，字母或数字映射到色号，`.` 留空。每片只有一层，按上下左右连通。重叠或断开的片会使整批取消。
+2. 榫头和槽口沿接缝互补，每格只归一片。给插脚和横销留出插入路径。分批绘制，每批实时显示且可单独撤销。需要试画时传 `mode: "preview"`，用 `previewId` 回读、渲染或提交。
+3. 用 `canvas_render_3d` 从正、右、顶视图看各面圆孔。用 `canvas_read_3d` 的 `objects` 核对零件编号与世界孔向，`cells` 核对接缝占格。`check` 提示待拆件、孤立、薄弱和单颗区域。另行检查装配顺序和实际熨烫公差。在编辑器内保存工程。
+
+自由绘制用 `cells`、`line`、`box`，默认只在空位添加，`axis` 默认 `z`。`paint` 只改已有拼豆，`erase` 擦除且省略色号。`grid` 可沿剩余正轴延伸 `depth` 层，`.` 跳过，`_` 擦除。对象操作有 `move`、`rotate`（每转 90°）、`hollow`、`split`、`group` 和 `ungroup`。拆件只分离平面，榫槽需要自行设计。
 
 ## 画一座灯塔
 
-1. 用户要求新建且配对时已启用 `--allow-create`，调用 `canvas_create({"requestId":"beacon-01","width":31,"height":31})`。收到 `processing` 时，按 `retryAfterMs` 指定的间隔查询 `canvas_result({"scope":"create","requestId":"beacon-01"})`，直到 `ready`。续画已有图纸时，连接原图后直接从第 2 步开始。
-2. 调用 `canvas_inspect({})`，确认 `state` 为 `active`，目标图层为 `ready` 或 `pending`。用 `canvas_palette` 核对示例中的 MARD 色号。
+1. 用 `canvas_create({"requestId":"beacon-01","width":31,"height":31})` 新建图纸。收到 `processing` 时，按 `retryAfterMs` 指定的间隔查询 `canvas_result({"scope":"create","requestId":"beacon-01"})`，直到 `ready`。已有空白图纸时，用 `canvas_connect` 连接。
+2. 调用 `canvas_inspect({})`，确认 `state` 为 `active`，目标图层为 `ready`。用 `canvas_palette` 核对示例中的 MARD 色号。
 3. 选择[日落灯塔](examples/beacon.json)或[月夜灯塔](examples/moonlight.json)。将文件中的 `mode` 和 `ops` 与 `canvasId`、`expectedRevision`、新 `requestId` 一起传给 `canvas_draw`。
 4. 两份示例默认先预览。用 `canvas_render` 传入 `view: "composite"`、原修订号和返回的 `previewId` 查看效果。用户确认后，以同一修订号、同一 `previewId` 和新请求编号调用 `canvas_commit`。需要直接绘制时，可在第 3 步选择 `mode: "apply"`。
 5. 使用新修订号调用 `canvas_read` 核对用量。在 31 × 31 格的空白层上，两张示例各用 785 颗、12 色，轮廓相同，有 467 格的色号不同。
@@ -110,7 +136,7 @@ if (trial.status === 'previewed') {
 
 预览会影响 3 格。用户取消或没有确认时，原图保持不变。每次连接只保留最新预览，最长有效 120 秒。暂停、手动修改、切换目标或断开后，需要重新预览并确认。
 
-### 3. 用户要求撤销时再调用
+### 3. 撤销换色
 
 ```js
 async function undoRecolor(applied) {
@@ -125,7 +151,7 @@ async function undoRecolor(applied) {
 }
 ```
 
-用户要求撤销时调用 `undoRecolor(applied)`。如果用户在换色后又画了一笔，函数会保留这笔修改。重做时使用 `canvas_inspect` 返回的 `redoOperationId`。对应编号为 `null` 时，没有可执行的助手操作。
+`undoRecolor(applied)` 只在换色仍是最近一次操作时执行撤销。换色后新增的笔画会保留。重做时使用 `canvas_inspect` 返回的 `redoOperationId`。编号为 `null` 时，对应操作不可用。
 
 | 阶段 | A1 | A2 | B1 | 总用量 |
 | --- | ---: | ---: | ---: | ---: |
@@ -140,15 +166,18 @@ async function undoRecolor(applied) {
 
 | 状态或错误 | 下一步 |
 | --- | --- |
-| `SETUP_REQUIRED`、`NOT_CONNECTED`、`SESSION_ENDED` | 核对[配对和连接](INSTALL.md#首次配对)，续画时重新连接原图 |
-| `SESSION_ACTIVE`、`PROJECT_IN_USE` | 切换前结束原连接，或回到正在使用该图纸的标签页 |
-| `CREATED_NOT_BOUND` | 新图纸已创建，打开它并手动连接 |
+| `SETUP_REQUIRED` | 检查助手本地目录的所有者和权限，确保只有当前用户可以读写 |
+| `NOT_CONNECTED`、`SESSION_ENDED` | 当前没有活动连接。按[连接方式](INSTALL.md#开始绘制)打开目标图纸 |
+| `SESSION_ACTIVE`、`PROJECT_IN_USE` | 等正在进行的连接结束，或检查是否有其他标签页打开同一张图纸 |
+| `CREATED_NOT_BOUND` | 新图纸已创建，打开它并调用 `canvas_connect` |
 | `PAUSED`、`EDITOR_BUSY` | 等用户恢复绘制、结束手头的操作或收起选区，再读取状态 |
 | `STALE_REVISION`、`PREVIEW_EXPIRED` | 重新读取画布，按最新内容生成预览并再次确认 |
 | `INVALID_INPUT`、`OUT_OF_BOUNDS`、`COLOR_NOT_ALLOWED` | 检查 `field`、画布边界和当前色板，修正后再提交 |
+| `COLLISION`、`INVALID_GEOMETRY` | 核对零件占格、榫槽位置和每片的连通性 |
+| `OBJECT_LOCKED` | 检查目标对象或父组是否被锁定或隐藏 |
 | `NOT_TOP`、`HISTORY_UNAVAILABLE` | 保留当前编辑，重新查看可撤销或重做的操作 |
 | `RESULT_UNKNOWN`、`REQUEST_ID_CONFLICT` | 用原编号查询 `canvas_result` 并核对画布，结果不明时暂停重试 |
 | `RATE_LIMITED`、`LIMIT_EXCEEDED` | 按 `retryAfterMs` 等待，或将超出限额的绘制分批处理 |
 | `VERSION_MISMATCH` | 暂停调用，确认保存后按[升级说明](INSTALL.md#检查与升级)处理 |
 
-每秒最多 5 个新写入请求、2 次渲染，每分钟最多尝试新建 3 次。每次连接最多记录 1,024 个写入请求，达到上限后重新连接。若结果附带 `update.status = "available"`，向用户说明可用版本和发布页，当前调用可照常处理。
+编辑按顺序执行，保留最近 1,024 次写入的回执。新建画布每分钟最多尝试 3 次。超出次数时，当前画布仍可继续编辑。`update.status = "available"` 表示有兼容的更新，可以继续绘制。

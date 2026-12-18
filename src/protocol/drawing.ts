@@ -14,7 +14,7 @@ export function ensure(condition: unknown, error: string, field?: string): asser
 
 const publicFields = new Set([
   'canvasId', 'expectedRevision', 'requestId', 'view', 'scope', 'action', 'operationId', 'previewId',
-  'cursor', 'limit', 'mode', 'ops', 'kind', 'legend', 'rows', 'cells', 'x', 'y', 'rect', 'width',
+  'cursor', 'limit', 'mode', 'ops', 'newLayer', 'index', 'name', 'kind', 'legend', 'rows', 'cells', 'x', 'y', 'rect', 'width',
   'height', 'from', 'to', 'fill', 'code',
 ]);
 

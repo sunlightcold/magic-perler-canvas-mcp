@@ -1,4 +1,5 @@
-import { AccessFile, type Access } from './access.mts';
+import { randomUUID } from 'node:crypto';
+import { accessFactory, type LaunchSettings, type Access } from './access.mts';
 import { Creations, launchUrl, openBrowser } from './creation.mts';
 import { listen, type Peer } from './socket.mts';
 import { PageRequests } from './rpc.mts';
@@ -6,40 +7,52 @@ import { checkedReply } from './replies.mts';
 import { CanvasError, LIMITS, ensure, type Acceptance, type CanvasResult, type PageFrame, type ToolCall } from './shared.mts';
 import type { Bridge } from './stdio.mts';
 
-export function createBridge(file: AccessFile, launch = openBrowser): Bridge {
-  const create = new Creations(file.home);
+export function createBridge(home: string, launch = openBrowser, options: LaunchSettings = {}): Bridge {
+  const create = new Creations(home);
+  const temporary = accessFactory(home, options);
   const rpc = new PageRequests();
   let listener: ReturnType<typeof listen> | undefined;
-  let active: { peer: Peer; secret: string; canvasId?: string } | undefined;
+  let active: { kind: Access['kind']; peer: Peer; canvasId?: string; editorRef?: string } | undefined;
   let lastActivity = Date.now(), closed = false;
-  let failedPermit = 0;
+  let opening: { kind: Access['kind']; access: Promise<Access> } | undefined;
+  let invitation: { launch: string; editorRef?: string } | undefined;
+  let expires = 0;
 
-  function end(code?: string) {
+  async function automatic(kind: Access['kind'] = '2d') {
+    opening ??= { kind, access: temporary(kind) };
+    ensure(opening.kind === kind, 'SESSION_ACTIVE');
+    try { return await opening.access; }
+    finally { opening = undefined; }
+  }
+
+  function disconnect() {
     const peer = active?.peer;
     const socket = listener;
     active = undefined;
+    invitation = undefined;
     listener = undefined;
     rpc.clear();
-    create.end(code);
     peer?.close();
     socket?.stop();
   }
 
-  function accept(peer: Peer, claim: string | null, setup: Access): Acceptance {
+  function end(code?: string) {
+    create.end(code);
+    disconnect();
+  }
+
+  function accept(peer: Peer, claim: string, setup: Access): Acceptance {
     ensure(listener?.access === setup && !active, 'SESSION_ACTIVE');
     const pending = create.pending;
-    if (pending) {
-      ensure(setup.allowCreate && pending.launch === claim && pending.expires > Date.now(), 'SCOPE_DENIED');
-    } else {
-      ensure(claim === null && setup.attachUntil > Date.now(), 'SCOPE_DENIED');
-    }
-    const access = file.consume(setup);
-    active = { peer, secret: access.secret };
+    ensure(claim === (pending?.launch ?? invitation?.launch) && Date.now() < expires, 'SCOPE_DENIED');
+    active = { peer, kind: setup.kind, editorRef: invitation?.editorRef };
+    invitation = undefined;
     lastActivity = Date.now();
     if (pending) create.progress('creating');
     return {
-      launch: claim, allowCreate: access.allowCreate, binding: setup.pending ? access.secret : undefined,
-      size: pending ? { width: pending.width, height: pending.height } : null,
+      launch: claim, allowCreate: !!pending,
+      size: pending?.size ?? null,
+      ...(setup.kind === '3d' ? { kind: '3d' as const } : {}),
     };
   }
 
@@ -53,8 +66,9 @@ export function createBridge(file: AccessFile, launch = openBrowser): Bridge {
       ensure(create.pending?.phase === 'creating', 'SCOPE_DENIED');
       return create.progress('restoring');
     }
-    if (message.kind === 'ready') {
-      ensure(!active.canvasId, 'SCOPE_DENIED');
+    if (message.kind === 'ready' || message.kind === 'ready3d') {
+      ensure((message.kind === 'ready3d') === (active.kind === '3d'), 'SCOPE_DENIED');
+      ensure(!active.canvasId && active.editorRef === message.editorRef, 'SCOPE_DENIED');
       create.bind(message);
       active.canvasId = message.canvasId;
       lastActivity = Date.now();
@@ -67,17 +81,13 @@ export function createBridge(file: AccessFile, launch = openBrowser): Bridge {
   }
 
   function start(setup: Access) {
-    if (listener && listener.access.secret === setup.secret && listener.access.attachUntil === setup.attachUntil) {
-      return listener;
-    }
-    listener?.stop();
+    expires = Date.now() + LIMITS.openMs;
     const socket = listen(setup, {
-      available: () => !closed && !active && (Boolean(create.pending) || setup.attachUntil > Date.now()),
+      available: () => !closed && !active && Date.now() < expires,
       accept, receive,
       disconnect: peer => { if (active?.peer === peer) end(); },
     }, () => {
       if (listener !== socket) return;
-      failedPermit = setup.attachUntil;
       end('LAUNCH_FAILED');
     });
     listener = socket;
@@ -85,23 +95,15 @@ export function createBridge(file: AccessFile, launch = openBrowser): Bridge {
   }
 
   function refresh() {
-    if (closed) return;
-    const setup = file.read();
+    if (!listener) return;
     const time = Date.now();
-    if (create.pending && time >= create.pending.expires) return end();
     if (active) {
       const limit = active.canvasId ? LIMITS.idleMs : LIMITS.restoreMs;
-      if (setup?.secret !== active.secret || time - lastActivity > limit) end();
-    } else if (create.pending) {
-      if (!setup || listener?.access.secret !== setup.secret || (setup.pending && setup.attachUntil <= time)) end();
-    } else if (setup && setup.attachUntil > time && setup.attachUntil !== failedPermit) {
-      start(setup);
-    } else if (listener) end();
+      if (time - lastActivity > limit) end();
+    } else if (time >= expires) end();
   }
 
-  const watcher = setInterval(() => {
-    try { refresh(); } catch { end(); }
-  }, 300);
+  const watcher = setInterval(refresh, LIMITS.heartbeatMs);
   watcher.unref();
 
   async function creationReceipt(receipt: CanvasResult, signal: AbortSignal, query: boolean) {
@@ -109,8 +111,8 @@ export function createBridge(file: AccessFile, launch = openBrowser): Bridge {
     const target = active;
     ensure(target && target.canvasId === receipt.canvasId, 'SESSION_ENDED');
     const inspect = { name: 'canvas_inspect', args: {} } as const;
-    const state = checkedReply(inspect, await rpc.send(target.peer, inspect, signal), target.canvasId!);
-    ensure(target === active && file.read()?.secret === target.secret, 'SESSION_ENDED');
+    const state = checkedReply(inspect, await rpc.send(target.peer, inspect, signal), target.canvasId!, target.kind);
+    ensure(target === active, 'SESSION_ENDED');
     if (state.state === 'paused') {
       ensure(query, 'PAUSED');
       return { status: receipt.status };
@@ -122,15 +124,54 @@ export function createBridge(file: AccessFile, launch = openBrowser): Bridge {
   async function call(request: ToolCall, signal: AbortSignal) {
     ensure(!closed && !signal.aborted, 'CANCELLED');
     refresh();
+    if (request.name === 'canvas_connect') {
+      const { editorRef, kind = '2d' } = request.args;
+      const waiting = { status: 'processing', retryAfterMs: 1000, expiresInMs: LIMITS.openMs };
+      const existing = () => {
+        ensure(listener?.access.kind === kind && invitation?.editorRef === editorRef, 'SESSION_ACTIVE');
+        return waiting;
+      };
+      if (active?.canvasId && active.kind !== kind) end();
+      if (active?.canvasId) {
+        const target = active;
+        const reply = await rpc.send(target.peer, request, signal);
+        ensure(target === active, 'SESSION_ENDED');
+        if (reply.status === 'connected') return { status: 'connected' };
+        ensure(reply.status === 'reconnect', 'SCOPE_DENIED');
+        end();
+      }
+      if (invitation) return existing();
+      ensure(!listener && !active, 'SESSION_ACTIVE');
+      const setup = await automatic(request.args.kind);
+      ensure(!closed && !signal.aborted, 'CANCELLED');
+      if (invitation) return existing();
+      ensure(!listener && !active, 'SESSION_ACTIVE');
+      const id = randomUUID();
+      const pending = { launch: id, editorRef };
+      invitation = pending;
+      const socket = start(setup);
+      ensure(await socket.ready && invitation === pending, 'LAUNCH_FAILED');
+      try {
+        ensure(!signal.aborted, 'CANCELLED');
+        await launch(launchUrl(setup, id, 'connect', editorRef));
+      } catch (error) {
+        if (invitation === pending) end();
+        throw error instanceof CanvasError ? error : new CanvasError('LAUNCH_FAILED');
+      }
+      return waiting;
+    }
     if (request.name === 'canvas_create') {
       const args = request.args;
+      const target = active;
+      const setup = await automatic(request.args.kind);
+      ensure(!closed && !signal.aborted, 'CANCELLED');
+      // A concurrent call may have already opened the requested drawing.
       const prior = create.prior(args);
       if (prior) return creationReceipt(prior, signal, false);
       if (Boolean(create.pending)) throw new CanvasError('CREATE_IN_PROGRESS');
-      ensure(!active, 'SESSION_ACTIVE');
-      const setup = file.read();
-      ensure(setup?.allowCreate && (!setup.pending || setup.attachUntil > Date.now()), 'SETUP_REQUIRED');
-      const pending = create.reserve(args, setup);
+      ensure(active === target && !invitation && (!active || active.canvasId), 'SESSION_ACTIVE');
+      const pending = create.reserve(args);
+      if (active) disconnect();
       const socket = start(setup);
       if (await socket.ready && create.pending === pending) {
         if (signal.aborted) end('CANCELLED');
@@ -141,18 +182,25 @@ export function createBridge(file: AccessFile, launch = openBrowser): Bridge {
       return create.result(args.requestId);
     }
     if (request.name === 'canvas_result' && request.args.scope === 'create') {
-      ensure(!active || !active.canvasId || file.read()?.secret === active.secret, 'SESSION_ENDED');
       return creationReceipt(create.result(request.args.requestId), signal, true);
     }
     if (!active && listener) await listener.ready;
-    if (!active?.canvasId) throw new CanvasError(create.pending ? 'CREATE_IN_PROGRESS' : 'NOT_CONNECTED');
+    if (!active?.canvasId) {
+      if (request.name === 'canvas_inspect' && !create.pending && (active || invitation)) {
+        return { state: 'connecting', retryAfterMs: 1000 };
+      }
+      throw new CanvasError(create.pending ? 'CREATE_IN_PROGRESS' : 'NOT_CONNECTED');
+    }
     if (request.name !== 'canvas_inspect') ensure(request.args.canvasId === active.canvasId, 'SCOPE_DENIED');
+    if (request.name.endsWith('_3d')) ensure(active.kind === '3d', 'SCOPE_DENIED');
+    if (['canvas_layer', 'canvas_read', 'canvas_draw', 'canvas_render'].includes(request.name))
+      ensure(active.kind === '2d', 'SCOPE_DENIED');
     const canvasId = active.canvasId;
     const target = active;
     const result = await rpc.send(target.peer, request, signal);
-    ensure(active === target && file.read()?.secret === target.secret, 'SESSION_ENDED');
+    ensure(active === target, 'SESSION_ENDED');
     lastActivity = Date.now();
-    return checkedReply(request, result, canvasId);
+    return checkedReply(request, result, canvasId, target.kind);
   }
 
   return { call, close() { closed = true; clearInterval(watcher); end(); } };

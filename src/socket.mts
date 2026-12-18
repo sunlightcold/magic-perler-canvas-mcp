@@ -2,7 +2,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import type { IncomingMessage } from 'node:http';
 import type { Access } from './access.mts';
 import {
-  CANVAS_VERSION, LIMITS, MAX_WIRE_BYTES, SOCKET_PATH, channelKeys, ensure, fromPage, importBinding,
+  CANVAS_VERSION, LIMITS, MAX_WIRE_BYTES, SOCKET_PATH, channelKeys, ensure, fromPage,
   intent, ordered, proof, randomKey, type Acceptance, type Channel, type HelperFrame, type PageFrame,
 } from './shared.mts';
 
@@ -11,7 +11,7 @@ export interface Peer {
   close: () => void;
 }
 interface Callbacks {
-  accept: (peer: Peer, launch: string | null, access: Access) => Acceptance;
+  accept: (peer: Peer, launch: string, access: Access) => Acceptance;
   receive: (peer: Peer, message: PageFrame) => void;
   disconnect: (peer: Peer) => void;
   available: () => boolean;
@@ -46,12 +46,12 @@ function connect(ws: WebSocket, setup: Access, callbacks: Callbacks) {
     if (!channel) {
       ensure(raw.length <= 2048, 'SCOPE_DENIED');
       const frame = proof.parse(JSON.parse(raw.toString()));
+      const binding = await setup.exchange.bind(frame.publicKey);
       const fresh = await channelKeys({
-        server, browser: frame.browser, origin: setup.origin, port: setup.port,
-        binding: await importBinding(setup.secret),
+        server, browser: frame.browser, origin: setup.origin, port: setup.port, binding,
       }, 'helper');
       const proposal = intent.parse(await fresh.open(frame.data));
-      ensure(!closed && proposal.pairing === setup.pending, 'SCOPE_DENIED');
+      ensure(!closed, 'SCOPE_DENIED');
       const response = callbacks.accept(peer, proposal.launch, setup);
       channel = fresh;
       deliver(response);

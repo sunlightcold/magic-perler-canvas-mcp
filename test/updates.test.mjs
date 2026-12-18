@@ -71,7 +71,7 @@ await build({ entryPoints: ['src/updateMonitor.mts'], outfile: 'dist/test-update
   target: 'node22', packages: 'external', format: 'esm', bundle: true });
 const { updateMonitor, updateNotice } = await import('../dist/test-update-monitor.mjs');
 const target = '9.2.0';
-const mockRelease = policy => mockGitHub([published(target)], target, policy);
+const mockRelease = policy => mockGitHub([published(target)], target, { ...pkg.canvasCompatibility, ...policy });
 const preload = new URL('./mock-release.mjs', import.meta.url).href;
 
 test('the release manifest is accepted by the updater and supports its own protocol and version', () => {
@@ -118,7 +118,7 @@ test('known incompatibility survives failures and offline mode, failed checks ar
   assert.equal((await first.check()).status, 'unavailable');
   assert.equal(await first.notice(), undefined);
   assert.equal(failures, 1);
-  for (const policy of [{ minimumHelperVersion: target }, { supportedProtocols: ['canvas.v2'] }]) {
+  for (const policy of [{ minimumHelperVersion: target }, { supportedProtocols: ['canvas.v1'] }]) {
     const monitor = updateMonitor({ ...options, request: mockRelease(policy).request });
     const required = await monitor.check(true);
     assert.equal(required.status, 'required');
@@ -138,10 +138,9 @@ test('known incompatibility survives failures and offline mode, failed checks ar
 test('compatible update reaches the MCP client once without replacing the tool response', async t => {
   const site = sandbox();
   t.after(site.remove);
-  site.command('pair', '--origin', 'https://canvas.invalid');
   const host = await site.connect({ MAGIC_PERLER_MCP_OFFLINE: '0', NODE_OPTIONS: '--import=' + preload });
   t.after(host.close);
-  assert.equal((await host.client.listTools()).tools.length, 9);
+  assert.equal((await host.client.listTools()).tools.length, 14);
   assert.equal(existsSync(join(site.home, 'update-status.json')), false);
   const result = await host.call('canvas_inspect');
   assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
@@ -155,20 +154,20 @@ test('compatible update reaches the MCP client once without replacing the tool r
   assert.equal((await host.call('canvas_inspect')).structuredContent.update, undefined);
 });
 
-test('incompatible updates block pairing and every write before launch or dispatch, even offline', async t => {
+test('incompatible updates block connecting and every write before launch or dispatch, even offline', async t => {
   const site = sandbox();
   t.after(site.remove);
-  const pair = () => site.command('pair', '--origin', 'https://canvas.invalid');
-  pair();
   const monitor = updateMonitor({ home: site.home, request: mockRelease({ minimumHelperVersion: target }).request });
   await monitor.check();
   const host = await site.connect();
   t.after(host.close);
   const mutation = { requestId: 'dry', expectedRevision: 1, canvasId: 'local' };
   for (const [name, args] of [
-    ['canvas_inspect', {}], ['canvas_create', { requestId: 'dry' }],
+    ['canvas_inspect', {}], ['canvas_connect', {}], ['canvas_create', { requestId: 'dry' }],
     ['canvas_commit', { ...mutation, previewId: 'trial' }],
     ['canvas_draw', { ...mutation, mode: 'apply', ops: [{ kind: 'cells', cells: [{ x: 0, y: 0, code: 'A1' }] }] }],
+    ['canvas_draw_3d', { ...mutation, mode: 'apply', ops: [{ kind: 'cells', points: [[0, 0, 0]], code: 'A1' }] }],
+    ['canvas_layer', { ...mutation, action: 'create' }],
     ['canvas_history', { ...mutation, action: 'undo', operationId: 'action' }],
   ]) {
     const result = await host.call(name, args);
@@ -179,13 +178,11 @@ test('incompatible updates block pairing and every write before launch or dispat
     assert.equal(result.structuredContent.update.url, 'https://github.com/' + repo + '/releases/tag/v' + target);
     assert.doesNotMatch(JSON.stringify(result), /local|action|dry|canvas\.invalid/);
   }
-  site.command('forget');
-  assert.throws(pair, error => error.status === 2 && !error.stdout && error.stderr.includes('INSTALL.md'));
   assert.throws(() => site.command('check-update'), error => error.status === 2 && error.stdout.includes(target));
   assert.equal(existsSync(join(site.home, 'access.json')), false);
 });
 
-test('check-update distinguishes failure, opt-out and an empty release list, pair keeps stdout clean', t => {
+test('check-update distinguishes failure, opt-out and an empty release list', t => {
   const site = sandbox();
   t.after(site.remove);
   const run = (mode, ...args) => spawnSync(process.execPath, ['--import', preload, bin, ...args, '--home', site.home], {
@@ -205,11 +202,5 @@ test('check-update distinguishes failure, opt-out and an empty release list, pai
   const compatible = run('available', 'check-update');
   assert.equal(compatible.status, 0);
   assert.match(compatible.stdout, /兼容更新/);
-  const pair = run('available', 'pair', '--origin', 'https://canvas.invalid');
-  assert.equal(pair.status, 0);
-  assert.match(pair.stdout, /^MP1\.\d+\.[\w-]{43}\n$/);
-  assert.match(pair.stderr, /兼容更新/);
-  assert.doesNotMatch(pair.stderr, /MP1\.|private|canvas\.invalid/);
   assert.equal(run('required', 'check-update').status, 2);
-  assert.equal(run('required', 'attach').status, 2);
 });

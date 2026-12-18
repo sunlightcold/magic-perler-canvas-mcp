@@ -79,8 +79,8 @@ export async function codexHost(home, entry) {
       threadId: thread.id, serverName: server, detail: 'full',
     });
     const found = data.find(item => item.name === server);
-    assert.equal(Object.keys(found?.tools ?? {}).length, 9);
-    console.log('Codex app-server discovered 9 tools', init.userAgent?.split(' ')[0]);
+    assert.ok(found?.tools?.canvas_connect && found.tools.canvas_create && found.tools.canvas_layer);
+    console.log('Codex app-server discovered canvas tools', init.userAgent?.split(' ')[0]);
     const call = (tool, args = {}) => request('mcpServer/tool/call', {
       threadId: thread.id, server, tool, arguments: args,
     });

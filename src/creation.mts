@@ -2,11 +2,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
-import { CanvasError, ensure, LIMITS, type CanvasResult, type ToolArgs, type PageFrame } from './shared.mts';
+import { CANVAS_MAJOR, CanvasError, ensure, LIMITS, type CanvasResult, type ToolArgs, type PageFrame } from './shared.mts';
 import type { Access } from './access.mts';
 
 type Create = ToolArgs<'canvas_create'>;
-type Phase = 'setup' | 'opening' | 'creating' | 'restoring';
+type Phase = 'opening' | 'creating' | 'restoring';
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const fingerprint = (args: Create) => hash(JSON.stringify(args));
 const dedupeMs = 24 * 60 * 60 * 1000;
@@ -22,15 +22,18 @@ export function openBrowser(url: URL): Promise<void> {
   });
 }
 
-export function launchUrl(access: Access, launch: string) {
+export function launchUrl(access: Access, launch: string, action: 'connect' | 'create' = 'create', editorRef?: string) {
   const prefix = access.locale === 'zh' ? '' : '/' + access.locale;
-  return new URL(prefix + '/canvas/new#launch=' + launch, access.origin);
+  const path = access.kind === '3d' ? '/design3d/' : prefix + '/canvas/new';
+  const kind = access.kind === '3d' ? '3d' : '';
+  const hash = `${action}${kind}=${CANVAS_MAJOR}.${launch}.${access.port}.${access.exchange.publicKey}`;
+  return new URL(path + '#' + hash + (editorRef ? '.' + editorRef : ''), access.origin);
 }
 
 export class Creations {
   private current?: { id: string; digest: string; receipt: CanvasResult };
   private finished = new Map<string, { digest: string; error: string; expires: number }>();
-  pending?: { id: string; launch: string; width: number; height: number; expires: number; phase: Phase };
+  pending?: { id: string; launch: string; size: { width: number; height: number } | null; expires: number; phase: Phase };
 
   constructor(private home: string) {}
 
@@ -71,8 +74,7 @@ export class Creations {
     throw new CanvasError('RESULT_UNKNOWN');
   }
 
-  reserve(args: Create, access: Access) {
-    ensure(!this.current, 'SESSION_ACTIVE');
+  reserve(args: Create) {
     const now = Date.now();
     this.prune(now);
     let attempts = 0;
@@ -91,10 +93,12 @@ export class Creations {
     } catch {
       throw new CanvasError('RESULT_UNKNOWN');
     }
-    const phase = access.pending ? 'setup' : 'opening';
+    // Keep the previous receipt live until the new request has a durable reservation.
+    this.end();
     this.current = { id, digest, receipt: {} };
-    this.pending = { id, launch: randomUUID(), width, height, expires: now + LIMITS.openMs, phase };
-    this.progress(phase);
+    const size = args.kind === '3d' ? null : { width, height };
+    this.pending = { id, launch: randomUUID(), size, expires: now + LIMITS.openMs, phase: 'opening' };
+    this.progress('opening');
     return this.pending;
   }
 
@@ -106,15 +110,18 @@ export class Creations {
     this.current.receipt = { requestId: current.id, status: 'processing', phase, retryAfterMs: 1000 };
   }
 
-  bind(frame: Extract<PageFrame, { kind: 'ready' }>) {
+  bind(frame: Extract<PageFrame, { kind: 'ready' | 'ready3d' }>) {
     const current = this.pending;
     if (!current) return;
-    ensure(this.current && current.phase === 'restoring' && current.width === frame.width && current.height === frame.height &&
-      current.expires > Date.now(), 'SCOPE_DENIED');
+    ensure(this.current && current.phase === 'restoring' && current.expires > Date.now(), 'SCOPE_DENIED');
+    ensure(frame.kind === 'ready3d' ? !current.size :
+      current.size?.width === frame.width && current.size.height === frame.height, 'SCOPE_DENIED');
     this.current.receipt = {
       requestId: current.id, status: 'ready', canvasId: frame.canvasId, revision: frame.revision,
-      width: frame.width, height: frame.height, colorSystem: frame.colorSystem, board: 'rectangle', total: 0,
-      targetMode: 'currentLayer', targetState: 'ready',
+      colorSystem: frame.colorSystem, total: 0,
+      ...(frame.kind === 'ready3d' ? { kind: '3d' } : {
+        width: frame.width, height: frame.height, board: 'rectangle', targetMode: 'currentLayer', targetState: 'ready',
+      }),
     };
     this.pending = undefined;
   }

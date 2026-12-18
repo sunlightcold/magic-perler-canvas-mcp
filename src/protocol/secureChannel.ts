@@ -1,9 +1,10 @@
 import { ensure } from './drawing';
-import { CANVAS_VERSION } from './tools';
+import { CANVAS_MAJOR, CANVAS_VERSION } from './tools';
 
-export const SOCKET_PATH = '/canvas/v1';
+export const SOCKET_PATH = '/canvas/' + CANVAS_MAJOR;
 export const MAX_WIRE_BYTES = 2_097_152;
 export const RANDOM_KEY = /^[A-Za-z0-9_-]{43}$/;
+export const PUBLIC_KEY = /^B[A-Za-z0-9_-]{86}$/;
 export const MIN_PORT = 1024;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -22,19 +23,47 @@ function decode(text: string) {
 
 export const randomKey = () => encode(crypto.getRandomValues(new Uint8Array(32)));
 
-export function parsePairing(text: string) {
-  const match = /^MP1\.([1-9][0-9]{3,4})\.([A-Za-z0-9_-]{43})$/.exec(text.trim());
-  ensure(match && Number(match[1]) >= MIN_PORT && Number(match[1]) <= 65535, 'INVALID_INPUT');
-  ensure(decode(match[2]).length === 32, 'INVALID_INPUT');
-  return { port: Number(match[1]), secret: match[2] };
+// One ephemeral key pair per launch. Only the public key travels in the browser fragment.
+const curve = { name: 'ECDH', namedCurve: 'P-256' };
+
+export async function exchangeKeys() {
+  const keys = await crypto.subtle.generateKey(curve, false, ['deriveBits']);
+  const publicKey = encode(new Uint8Array(await crypto.subtle.exportKey('raw', keys.publicKey)));
+  async function bind(peer: string) {
+    ensure(PUBLIC_KEY.test(peer), 'SCOPE_DENIED');
+    const other = await crypto.subtle.importKey('raw', decode(peer), curve, false, []);
+    const shared = await crypto.subtle.deriveBits({ name: 'ECDH', public: other }, keys.privateKey, 256);
+    return crypto.subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey']);
+  }
+  return { publicKey, bind };
 }
 
-export async function importBinding(secret: string) {
-  ensure(RANDOM_KEY.test(secret), 'INVALID_INPUT');
-  return crypto.subtle.importKey('raw', decode(secret), 'HKDF', false, ['deriveKey']);
+export interface DesktopLaunch {
+  version: typeof CANVAS_VERSION | 'canvas.v1';
+  kind?: '3d';
+  action: 'create' | 'connect';
+  editorRef?: string;
+  launch: string;
+  port: number;
+  publicKey: string;
+}
+
+export function parseLaunch(fragment: string): DesktopLaunch | undefined {
+  const match = /^#(create|connect|create3d|connect3d)=(?:(v\d+)\.)?([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.([1-9]\d{3,4})\.([\w-]{87})(?:\.([0-9a-f]{12}))?$/.exec(fragment);
+  if (!match) return;
+  const [, action, major, launch, portText, publicKey, editorRef] = match;
+  if (major && major !== CANVAS_MAJOR) return;
+  if (!PUBLIC_KEY.test(publicKey) || (editorRef && !action.startsWith('connect'))) return;
+  const port = Number(portText);
+  if (port < MIN_PORT || port > 65535) return;
+  // Only earlier automatic launches had an ephemeral key but no version marker.
+  return { version: major ? CANVAS_VERSION : 'canvas.v1', launch, port, publicKey,
+    action: action.startsWith('create') ? 'create' : 'connect',
+    ...(action.endsWith('3d') ? { kind: '3d' as const } : {}), ...(editorRef ? { editorRef } : {}) };
 }
 
 interface Handshake {
+  version?: DesktopLaunch['version'];
   binding: CryptoKey;
   origin: string;
   port: number;
@@ -51,11 +80,11 @@ function iv(sequence: number) {
 
 /** Fresh independent keys per connection and direction. Both peers authenticate an empty-scope handshake first. */
 export async function channelKeys(handshake: Handshake, role: 'page' | 'helper') {
-  const { binding, origin, port, server, browser } = handshake;
+  const { binding, origin, port, server, browser, version = CANVAS_VERSION } = handshake;
   ensure(RANDOM_KEY.test(server) && RANDOM_KEY.test(browser), 'INVALID_INPUT');
   const derive = (direction: string, usage: KeyUsage) => crypto.subtle.deriveKey({
     name: 'HKDF', hash: 'SHA-256', salt: decode(server),
-    info: encoder.encode(JSON.stringify([CANVAS_VERSION, origin, port, browser, direction])),
+    info: encoder.encode(JSON.stringify([version, origin, port, browser, direction])),
   }, binding, { name: 'AES-GCM', length: 256 }, false, [usage]);
   const [outgoing, incoming] = await Promise.all([
     derive(role, 'encrypt'), derive(role === 'page' ? 'helper' : 'page', 'decrypt'),

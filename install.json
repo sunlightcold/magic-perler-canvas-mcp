@@ -1,10 +1,10 @@
 {
   "name": "magic-perler-canvas-mcp",
-  "version": "0.1.0-preview.2",
-  "tag": "v0.1.0-preview.2",
+  "version": "0.1.0-preview.8",
+  "tag": "v0.1.0-preview.8",
   "transport": "stdio",
-  "asset": "magic-perler-canvas-mcp-0.1.0-preview.2.mjs",
-  "sha256": "7970498a9cd534337f61e932fa8c8228c6eb4a6e1a2837afd56036afd97dbd20",
+  "asset": "magic-perler-canvas-mcp-0.1.0-preview.8.mjs",
+  "sha256": "79cafaba8d02152694f9f62a30040ac4d0b64847a74136344ffac9abd19d5905",
   "node": ">=22.16",
   "command": "node",
   "args": [
@@ -12,20 +12,25 @@
     "serve"
   ],
   "canvasCompatibility": {
-    "minimumHelperVersion": "0.1.0-preview.2",
+    "minimumHelperVersion": "0.1.0-preview.8",
     "supportedProtocols": [
-      "canvas.v1"
+      "canvas.v2"
     ]
   },
   "serverName": "perler_canvas",
-  "requiresUserPairing": true,
+  "requiresUserPairing": false,
   "tools": [
+    "canvas_connect",
     "canvas_create",
     "canvas_inspect",
     "canvas_palette",
     "canvas_read",
     "canvas_render",
+    "canvas_layer",
     "canvas_draw",
+    "canvas_read_3d",
+    "canvas_render_3d",
+    "canvas_draw_3d",
     "canvas_commit",
     "canvas_history",
     "canvas_result"

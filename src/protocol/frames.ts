@@ -1,16 +1,19 @@
 import { z } from 'zod';
 import { CANVAS_VERSION, identifier, LIMITS } from './tools';
 import { CanvasError } from './drawing';
-import { RANDOM_KEY } from './secureChannel';
+import { PUBLIC_KEY, RANDOM_KEY } from './secureChannel';
 
 export const secret = z.string().regex(RANDOM_KEY);
 export const paletteSystem = z.string().regex(/^[\p{L}\p{N}_-]{1,32}$/u);
 const version = z.literal(CANVAS_VERSION);
 export const challenge = z.strictObject({ version, server: secret });
-export const proof = z.strictObject({ version, browser: secret, data: z.string().max(1024) });
-export const intent = z.strictObject({ launch: identifier.nullable(), pairing: z.boolean() });
+export const legacyAutoChallenge = challenge.extend({ version: z.literal('canvas.v1') });
+export const proof = z.strictObject({
+  version, browser: secret, data: z.string().max(1024), publicKey: z.string().regex(PUBLIC_KEY),
+});
+export const intent = z.strictObject({ launch: identifier, pairing: z.literal(false) });
 export const accepted = z.strictObject({
-  launch: identifier.nullable(), binding: secret.optional(), allowCreate: z.boolean(),
+  launch: identifier, allowCreate: z.boolean(), kind: z.literal('3d').optional(),
   size: z.strictObject({ width: z.int().min(1).max(300), height: z.int().min(1).max(300) }).nullable(),
 });
 export const publicErrorCode = z.enum([
@@ -19,13 +22,13 @@ export const publicErrorCode = z.enum([
   'LAYER_HIDDEN', 'LAYER_LOCKED', 'LIMIT_EXCEEDED', 'NOT_CONNECTED', 'NOT_TOP', 'OUT_OF_BOUNDS',
   'PAUSED', 'PREVIEW_EXPIRED', 'PROJECT_IN_USE', 'RATE_LIMITED', 'REQUEST_ID_CONFLICT',
   'RESULT_UNKNOWN', 'SCOPE_DENIED', 'SESSION_ACTIVE', 'SESSION_ENDED', 'SETUP_REQUIRED',
-  'STALE_REVISION', 'TARGET_UNAVAILABLE', 'UNSUPPORTED_BOARD', 'VERSION_MISMATCH',
+  'STALE_REVISION', 'TARGET_UNAVAILABLE', 'UNSUPPORTED_BOARD', 'VERSION_MISMATCH', 'COLLISION', 'OBJECT_LOCKED', 'INVALID_GEOMETRY',
 ]);
 
 // Only API paths. Legend keys and arbitrary object names can contain private text.
 const topFields = new Set([
-  'canvasId', 'expectedRevision', 'requestId', 'view', 'scope', 'action', 'operationId', 'previewId',
-  'cursor', 'limit', 'mode', 'width', 'height', 'ops',
+  'canvasId', 'editorRef', 'kind', 'expectedRevision', 'requestId', 'view', 'scope', 'action', 'operationId', 'previewId',
+  'cursor', 'limit', 'mode', 'width', 'height', 'ops', 'index', 'name', 'newLayer',
 ]);
 const rectField = /^rect(\.(x|y|width|height))?$/;
 function publicField(field: string) {
@@ -35,6 +38,7 @@ function publicField(field: string) {
   if (!op || Number(op[1]) >= LIMITS.maxOps) return false;
   const path = op[2];
   if (!path || rectField.test(path) || /^(kind|legend|x|y|fill|code|(from|to)(\.(x|y))?)$/.test(path)) return true;
+  if (/^(axis|action|plane|depth|hollow|turns|id|(origin|from|to|delta|pivot)(\.[012])?|ids(\.\d{1,3})?|points(\.\d{1,5}(\.[012])?)?)$/.test(path)) return true;
   const list = /^(rows|cells)(?:\.(0|[1-9]\d{0,4})(?:\.(x|y|code))?)?$/.exec(path);
   return !!list && (!list[2] || Number(list[2]) < LIMITS.maxCells) && (list[1] === 'cells' || !list[3]);
 }
@@ -60,7 +64,12 @@ export const fromPage = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('restoring') }),
   z.strictObject({ kind: z.literal('failed'), code: z.enum(['CREATE_FAILED', 'CREATED_NOT_BOUND', 'RESULT_UNKNOWN']) }),
   z.strictObject({
+    kind: z.literal('ready3d'), canvasId: identifier, revision: z.int().nonnegative(),
+    editorRef: z.string().regex(/^[0-9a-f]{12}$/).optional(), colorSystem: paletteSystem,
+  }),
+  z.strictObject({
     kind: z.literal('ready'), canvasId: identifier, revision: z.int().nonnegative(),
+    editorRef: z.string().regex(/^[0-9a-f]{12}$/).optional(),
     width: z.int().positive(), height: z.int().positive(), colorSystem: paletteSystem,
   }),
   z.strictObject({ kind: z.literal('result'), id: identifier, result: z.record(z.string(), z.unknown()) }),

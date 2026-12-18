@@ -19,6 +19,11 @@ function checkToolGuide(file, tools) {
     assert.deepEqual(fields(row[3]), optional.sort(), file + ' optional inputs for ' + name);
   }
   const variants = tools.find(tool => tool.name === 'canvas_draw').inputSchema.properties.ops.items.oneOf;
+  const spatial = tools.find(tool => tool.name === 'canvas_draw_3d').inputSchema.properties.ops.items.oneOf;
+  for (const variant of spatial) {
+    const kind = variant.properties.kind.const;
+    assert.ok(text.includes('`' + kind + '`'), file + ' missing 3D operation ' + kind);
+  }
   const examples = [...text.matchAll(/```json\n([\s\S]*?)\n```/g)].flatMap(match => JSON.parse(match[1]));
   const kinds = new Set(examples.map(item => item.kind).filter(Boolean));
   assert.deepEqual(kinds, new Set(variants.map(item => item.properties.kind.const)), file + ' drawing examples');
@@ -64,8 +69,9 @@ test('verified single file works outside the source checkout without node_module
   const { tools } = await client.listTools();
   const names = tools.map(tool => tool.name).sort();
   assert.deepEqual(names, [...preview.tools].sort());
-  assert.equal(names.length, 9);
+  assert.equal(preview.requiresUserPairing, false);
   for (const file of ['TOOLS.md', 'TOOLS.en.md']) checkToolGuide(file, tools);
   assert.equal((await call('canvas_inspect')).structuredContent.code, 'NOT_CONNECTED');
-  assert.equal((await call('canvas_create', { requestId: 'unauthorized' })).structuredContent.code, 'SETUP_REQUIRED');
+  assert.equal((await call('canvas_layer', { canvasId: 'other', requestId: 'test', expectedRevision: 1,
+    action: 'create' })).structuredContent.code, 'NOT_CONNECTED');
 });

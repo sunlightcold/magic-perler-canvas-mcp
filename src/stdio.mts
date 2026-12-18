@@ -8,19 +8,27 @@ import {
 } from './shared.mts';
 
 const descriptions: Record<ToolName, string> = {
-  canvas_create: 'Open a blank canvas in 幻彩拼豆 only when the user asks for a new pattern. For existing work, reconnect to the original canvas. Set both dimensions (1–300) or omit both for 50×50. While processing, poll canvas_result with scope="create" and the same requestId.',
-  canvas_inspect: 'Check the connected canvas, its revision, dimensions, target layer, limits, and available undo and redo IDs. Use revision as expectedRevision. Inspect again after a conflict.',
+  canvas_create: 'For a new pattern in 幻彩拼豆 call this directly. For 3D set kind="3d" and omit dimensions, then use canvas_draw_3d. For 2D omit kind. Set both 2D dimensions (1–300) or omit both for 50×50. The blank editor opens and connects automatically. While processing, poll canvas_result with scope="create" and the same requestId.',
+  canvas_connect: 'For an open 3D scene use kind="3d". Default is 2D. Call for a request to work on the current open canvas, even when already connected. With no arguments, automatically use the most recently focused editor. If the user includes a copied canvas # followed by 12 lowercase hex digits, pass those digits as editorRef. Never guess a reference or retry a specific target without it. Poll canvas_inspect while connecting. Stop if the target is unavailable. Use canvas_create directly for new drawings.',
+  canvas_inspect: 'Check the connected canvas, revision, limits and undo/redo IDs. For 3D inspect the bounds, bead and part counts, then use canvas_read_3d for objects, cells or checks. For 2D inspect dimensions and pixel layers (zero-based, bottom to top). If state is connecting, wait retryAfterMs and inspect again. Use revision as expectedRevision. Inspect again after a conflict.',
   canvas_palette: 'List bead codes and hex colors for the connected canvas. Use these codes when drawing. Pass nextCursor as cursor to read the next page.',
   canvas_read: 'Read up to 4,096 cells and their bead counts in a rectangle. Coordinates start at (0,0) in the top left. Empty cells are null. Use target for the drawing layer or composite for all visible beads.',
   canvas_render: 'Render the canvas or a rectangle as a transparent PNG at one pixel per cell. Include previewId to show a proposed edit before applying it.',
-  canvas_draw: 'Draw on the target layer. Use preview to try a change or apply to record one undo step. For grid, use equal-length rows and single letters or digits as legend keys. A dot keeps a cell and an underscore erases it. Other operations use null to erase. Use a new requestId for each change and reuse it only for an identical retry.',
+  canvas_layer: 'Manage pixel layers in this canvas. create adds and selects a blank layer, optionally with name. select requires a zero-based index from canvas_inspect.layers. Other actions use index or the active pixel layer. rename requires name. Use show or unlock before drawing on hidden or locked layers. Switching layers needs no reconnection.',
+  canvas_draw: 'Draw on the active pixel layer, or use newLayer=true to draw on a fresh layer in one undo step. Use apply directly unless the user requests a preview. For live drawing, apply successive coherent batches. Use preview to try a change or apply to record one undo step. For grid, use equal-length rows and single letters or digits as legend keys. A dot keeps a cell and an underscore erases it. Other operations use null to erase. Use a new requestId for each change and reuse it only for an identical retry.',
+  canvas_read_3d: 'Read the connected 3D scene or previewId. objects returns temporary handles, parents and world-space bead hole axis per part. cells gives world coordinates, color codes and owner handles. Page with nextCursor. check flags parts needing separation, islands, weak points and single beads. Inspect mating edges and insertion paths separately.',
+  canvas_render_3d: 'Render only the visible beads of the model or previewId. Use front, right and top PNGs to check holes facing each surface, and iso to review depth and assembly.',
+  canvas_draw_3d: 'Draw in live batches using canvas_palette codes and integer [x,y,z] from -127 to 127, Z up. For physical builds draw one panel per edge-connected sheet. Use xz for front/back (holes along Y), yz for sides (X), xy for top/base (Z). Use complementary tabs and slots, leave space for insertion and avoid filling the interior. Each panel needs origin, plane, equal-width rows and a legend mapping letters/digits to codes. Columns then rows follow the positive plane axes (xz rows bottom up). Dot leaves a gap. Overlaps reject the batch. Review individual faces with canvas_render_3d. For cells, line and box set action to add (empty only, default), paint (existing) or erase (omit code). axis defaults to z. grid supports depth and underscore to erase. Read objects to move, rotate in quarter turns, hollow, split, group or ungroup. split creates no joints. Each apply is one undo. For review use preview then canvas_commit. Retry with the same requestId and input.',
   canvas_commit: 'Apply a valid preview using its previewId and original revision. If the user asked to review it, wait for their approval. Generate a new preview if the canvas changed.',
-  canvas_history: 'Undo or redo the latest eligible edit from this connection. Use undoOperationId or redoOperationId from canvas_inspect. A null ID means that action is unavailable.',
+  canvas_history: 'Undo or redo one step in the current editor history, including manual changes. Omit operationId for the latest step or provide the matching ID from canvas_inspect to guard against undoing a different edit.',
   canvas_result: 'Check a request with its original requestId. Supply scope="create" for a new canvas or canvasId for an edit. If the result is unknown, inspect the canvas before attempting another change.',
 };
 
 const failureMessages: Record<ReturnType<typeof publicFailure>['code'], string> = {
   CANCELLED: 'The request was cancelled.',
+  COLLISION: 'Check occupied cells. Leave matching gaps for tabs or move the part to a free position.',
+  OBJECT_LOCKED: 'The operation touches a locked or hidden object.',
+  INVALID_GEOMETRY: 'Check the shape, orientation and selection. Each panel needs a single edge-connected sheet.',
   COLOR_NOT_ALLOWED: 'Choose a color code from canvas_palette.',
   CREATED_NOT_BOUND: 'The new canvas is ready. Connect to it in the editor.',
   CREATE_FAILED: 'The editor could not create the canvas.',
@@ -30,14 +38,14 @@ const failureMessages: Record<ReturnType<typeof publicFailure>['code'], string> 
   INTERNAL_ERROR: 'The helper could not complete the request. Check the canvas before continuing.',
   INVALID_INPUT: 'Check the arguments against the tool input schema.',
   LAUNCH_FAILED: 'The helper could not open the editor. Check the browser and connection.',
-  LAYER_HIDDEN: 'Show the target layer in the editor to continue.',
-  LAYER_LOCKED: 'Unlock the target layer in the editor to continue.',
+  LAYER_HIDDEN: 'Use canvas_layer to show or select a visible layer.',
+  LAYER_LOCKED: 'Use canvas_layer to unlock or select an editable layer.',
   LIMIT_EXCEEDED: 'Check the canvas limits and reduce the size of the request.',
-  NOT_CONNECTED: 'No canvas is connected. To resume a pattern, connect it in the web editor.',
+  NOT_CONNECTED: 'No canvas is connected. Use canvas_connect for the open web editor or canvas_create for a new drawing. If a copied editorRef failed, stop. Never substitute another tab.',
   NOT_TOP: 'Use canvas_inspect to check which edit can be undone or redone now.',
   OUT_OF_BOUNDS: 'Keep all coordinates and rectangles within the canvas.',
   PAUSED: 'Drawing is paused. Resume in the web editor to continue.',
-  PREVIEW_EXPIRED: 'Generate a fresh preview and ask for approval again.',
+  PREVIEW_EXPIRED: 'Generate a fresh preview based on the latest editor state.',
   PROJECT_IN_USE: 'This pattern is open in another tab. Return to that tab or disconnect there.',
   RATE_LIMITED: 'Wait for retryAfterMs before making another request.',
   REQUEST_ID_CONFLICT: 'This requestId belongs to a different request. Check the original result.',
@@ -45,23 +53,23 @@ const failureMessages: Record<ReturnType<typeof publicFailure>['code'], string> 
   SCOPE_DENIED: 'This operation is unavailable on the current connection.',
   SESSION_ACTIVE: 'Disconnect the current canvas before starting another connection.',
   SESSION_ENDED: 'The connection ended. Reconnect to the pattern in the editor.',
-  SETUP_REQUIRED: 'Check pairing. Creating a blank canvas requires pairing with --allow-create.',
+  SETUP_REQUIRED: 'Check that the local helper directory is private and writable.',
   STALE_REVISION: 'The canvas changed. Call canvas_inspect and review the latest drawing.',
-  TARGET_UNAVAILABLE: 'Select an editable pixel layer in the web editor.',
+  TARGET_UNAVAILABLE: 'Use canvas_layer to select or create a pixel layer.',
   UNSUPPORTED_BOARD: 'Choose a rectangular canvas.',
   VERSION_MISMATCH: '当前助手版本与编辑器不兼容。',
 };
 
 function toolDefinition(name: ToolName): Tool {
   const json = z.toJSONSchema(schemas[name], { target: 'draft-7', io: 'input' });
-  const readOnlyHint = !['canvas_create', 'canvas_draw', 'canvas_commit', 'canvas_history'].includes(name);
+  const readOnlyHint = !['canvas_connect', 'canvas_create', 'canvas_layer', 'canvas_draw', 'canvas_draw_3d', 'canvas_commit', 'canvas_history'].includes(name);
   return {
     name, description: descriptions[name],
     inputSchema: {
       type: 'object', additionalProperties: false, required: json.required ?? [],
       properties: z.record(z.string(), z.json()).parse(json.properties ?? {}),
     },
-    annotations: { readOnlyHint, destructiveHint: !readOnlyHint && name !== 'canvas_create', openWorldHint: false },
+    annotations: { readOnlyHint, destructiveHint: !readOnlyHint && name !== 'canvas_create' && name !== 'canvas_connect', openWorldHint: false },
   };
 }
 
@@ -85,7 +93,7 @@ export interface Bridge {
   close: () => void;
 }
 
-type CheckUpdates = () => Promise<UpdateNotice | undefined>;
+type CheckUpdates = (name: ToolName) => Promise<UpdateNotice | undefined>;
 
 function createServer(bridge: Bridge, checkUpdates: CheckUpdates) {
   let blocked: UpdateNotice | undefined;
@@ -96,11 +104,11 @@ function createServer(bridge: Bridge, checkUpdates: CheckUpdates) {
     let notice: UpdateNotice | undefined;
     try {
       const call = parseTool(params.name, params.arguments ?? {});
-      notice = blocked ?? await checkUpdates();
+      notice = blocked ?? await checkUpdates(call.name);
       if (notice?.status === 'required') throw new CanvasError('VERSION_MISMATCH');
       const { png, ...data } = await bridge.call(call, signal);
       const structuredContent = { ...data, ...updateFields(notice) };
-      if (png && call.name !== 'canvas_render') throw new CanvasError('SCOPE_DENIED');
+      if (png && call.name !== 'canvas_render' && call.name !== 'canvas_render_3d') throw new CanvasError('SCOPE_DENIED');
       return {
         structuredContent, content: [
           { type: 'text' as const, text: JSON.stringify(structuredContent) },

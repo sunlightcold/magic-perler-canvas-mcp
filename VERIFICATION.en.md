@@ -16,26 +16,30 @@ npm run check
 | Location | Responsibility |
 | --- | --- |
 | `src/cli.mts`, `src/stdio.mts` | Terminal commands, tool descriptions, and MCP calls |
-| `src/protocol/` | `canvas.v1` inputs, drawing operations, messages, and encrypted channel |
-| `src/access.mts`, `src/socket.mts`, `src/bridge.mts` | Browser pairing, connection, and disconnection |
+| `src/protocol/` | `canvas.v2` inputs, drawing operations, messages, and encrypted channel |
+| `src/access.mts`, `src/socket.mts`, `src/bridge.mts` | Automatic connections, ephemeral keys and disconnection |
 | `src/creation.mts`, `src/rpc.mts`, `src/replies.mts` | Canvas creation, request handling, and response validation |
 | `src/updates.mts`, `src/updateMonitor.mts` | Release selection, compatibility checks, and update notices |
 
 ## Test your changes
 
-- `npm test` covers discovery, pairing, connections, duplicate requests, disconnection, and update notices. Tests use temporary directories and simulated release metadata.
-- `npm run test:release` starts the single-file helper outside the source directory, checks file hashes and installation links, and compares both tool guides against `tools/list` for parameters and all six drawing operations.
+- `npm test` covers discovery, automatic connections, duplicate requests, disconnection, and update notices. Tests use temporary directories and simulated release metadata.
+- `npm run test:release` starts the single-file helper outside the source directory, checks file hashes and installation links, and compares both tool guides against `tools/list` for parameters, 2D drawing examples, and 3D operation names.
 - If you have the Codex CLI, run the command below. It uses a temporary configuration to test registration, discovery, update notices, handling incompatible versions, and server removal.
 
 ```sh
 CANVAS_CODEX_BIN="$(command -v codex)" npm run test:codex
 ```
 
-The web editor manages layers, pixels, and undo history. For browser testing, use a site with desktop drawing enabled. Test both [creating a blank canvas and connecting an existing pattern](INSTALL.en.md#first-time-pairing). Use the [six-bead example](TOOLS.en.md#preview-a-recolor-and-undo-it) to check preview, cancellation, application, and undo. Confirm that a manual edit invalidates the previous preview.
+If the 2D and 3D editors run on separate local servers, append `--origin http://localhost:3000 --origin-3d http://127.0.0.1:4178` after `serve`. Replace the example origins with the ones in your browser.
+
+On a site with desktop drawing enabled, test both [creating a blank canvas and connecting an existing pattern](INSTALL.en.md#start-drawing). Use the [six-bead example](TOOLS.en.md#preview-a-recolor-and-undo-it) to check preview, cancellation, application, and undo. Confirm that a manual edit invalidates the previous preview.
 
 ## Version compatibility
 
 The build copies `canvasCompatibility` from `package.json` into [install.json](install.json). Set `minimumHelperVersion` to the oldest supported helper and list the canvas protocols accepted by the editor in `supportedProtocols`. The helper version, canvas protocol, and a pattern’s `revision` are independent.
+
+Update both web editors before releasing the `canvas.v2` helper. New launches carry a `v2.` marker and use `/canvas/v2`. During migration, the editors can also recognize unversioned automatic launches with an ephemeral public key. Failed v2 connections never downgrade. Legacy pairing links are unsupported.
 
 | Change | Release settings | Effect on older helpers |
 | --- | --- | --- |

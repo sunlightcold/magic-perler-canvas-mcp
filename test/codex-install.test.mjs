@@ -29,13 +29,14 @@ test('Codex installs the verified file in a temporary profile and discovers it w
   });
   const server = manifest.serverName;
   assert.deepEqual(JSON.parse(mcp('list', '--json')), []);
-  mcp('add', server, '--', process.execPath, entry, 'serve');
+  const args = [entry, 'serve', '--offline'];
+  mcp('add', server, '--', process.execPath, ...args);
   try {
     const { transport, enabled } = JSON.parse(mcp('get', server, '--json'));
     assert.equal(enabled, true);
     assert.equal(transport.type, 'stdio');
     assert.equal(transport.command, process.execPath);
-    assert.deepEqual(transport.args, [entry, 'serve']);
+    assert.deepEqual(transport.args, args);
     const host = await codexHost(site.home);
     try {
       assert.deepEqual(host.tools.sort(), [...manifest.tools].sort());
@@ -59,7 +60,6 @@ test('Codex receives the optional notice and refuses writes after a mandatory up
   const opts = isolatedCodexOptions(site.home);
   const preload = new URL('./mock-release.mjs', import.meta.url).href;
   const nodeArgs = ['--import', preload, entry];
-  site.command('pair', '--origin', 'https://canvas.invalid');
   execFileSync(process.env.CANVAS_CODEX_BIN, ['mcp', 'add', manifest.serverName, '--',
     process.execPath, ...nodeArgs, 'serve', '--home', site.home], { ...opts, stdio: 'pipe', timeout: 20000 });
   const host = await codexHost(site.home);

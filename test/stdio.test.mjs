@@ -1,39 +1,59 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, statSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { sandbox } from './client.mjs';
 
-test('MCP 2026-07-28 lists nine tools and inspects the connection over stdio', async t => {
+test('MCP 2026-07-28 lists tools and inspects the connection over stdio', async t => {
   const site = sandbox();
   t.after(site.remove);
   const { client, call, close } = await site.connect({}, undefined, { pin: '2026-07-28' });
   t.after(close);
   assert.equal(client.getProtocolEra(), 'modern');
-  assert.equal((await client.listTools()).tools.length, 9);
+  assert.equal((await client.listTools()).tools.length, 14);
   assert.equal((await call('canvas_inspect')).structuredContent.code, 'NOT_CONNECTED');
 });
 
-test('stdio lists only the canvas tools before pairing and rejects out-of-scope calls', async t => {
+test('stdio lists only the canvas tools before connecting and rejects out-of-scope calls', async t => {
   const site = sandbox();
   t.after(site.remove);
   const { client, call, close } = await site.connect();
   t.after(close);
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map(tool => tool.name).sort(), [
-    'canvas_commit', 'canvas_create', 'canvas_draw', 'canvas_history', 'canvas_inspect',
-    'canvas_palette', 'canvas_read', 'canvas_render', 'canvas_result',
+    'canvas_commit', 'canvas_connect', 'canvas_create', 'canvas_draw', 'canvas_draw_3d', 'canvas_history', 'canvas_inspect',
+    'canvas_layer', 'canvas_palette', 'canvas_read', 'canvas_read_3d', 'canvas_render', 'canvas_render_3d', 'canvas_result',
   ]);
+  const operations = tools.find(tool => tool.name === 'canvas_draw_3d').inputSchema.properties.ops.items.oneOf;
+  const panel = operations.find(op => op.properties.kind.const === 'panel');
+  assert.deepEqual(panel.required.slice().sort(), ['kind', 'legend', 'origin', 'plane', 'rows']);
+  assert.equal(panel.additionalProperties, false);
+  assert.equal(panel.properties.axis, undefined);
+  assert.equal(panel.properties.depth, undefined);
+  const point = operations.find(op => op.properties.kind.const === 'box').properties.from;
+  assert.equal(point.minItems, 3);
+  assert.equal(point.maxItems, 3);
+  assert.deepEqual(point.items, { type: 'integer', minimum: -127, maximum: 127 });
   for (const tool of tools) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.equal(tool.inputSchema.additionalProperties, false);
-    assert.equal(tool.annotations.readOnlyHint, !['canvas_commit','canvas_create','canvas_draw','canvas_history'].includes(tool.name));
+    assert.equal(tool.annotations.readOnlyHint, !['canvas_commit','canvas_connect','canvas_create','canvas_draw','canvas_draw_3d','canvas_history','canvas_layer'].includes(tool.name));
   }
   for (const [name, args, code, hint] of [
-    ['canvas_create', { requestId: 'create' }, 'SETUP_REQUIRED', /--allow-create/],
+    ['canvas_connect', { url: 'https://example.invalid' }, 'INVALID_INPUT', /input schema/],
     ['canvas_create', { requestId: 'x', projectId: 'private-project-id' }, 'INVALID_INPUT', /input schema/],
     ['canvas_create', { requestId: 'x', width: 1 }, 'INVALID_INPUT', /input schema/],
-    ['canvas_inspect', {}, 'NOT_CONNECTED', /connect.*web editor/],
+    ['canvas_layer', { canvasId: 'temp', requestId: 'l1', expectedRevision: 1, action: 'create' }, 'NOT_CONNECTED', /canvas_connect/],
+    ['canvas_layer', { canvasId: 'temp', requestId: 'l2', expectedRevision: 1, action: 'select', index: -1 }, 'INVALID_INPUT', /input schema/],
+    ['canvas_layer', { canvasId: 'temp', requestId: 'l3', expectedRevision: 1, action: 'create', projectId: 'secret' }, 'INVALID_INPUT', /input schema/],
+    ['canvas_history', { canvasId: 'temp', requestId: 'h1', expectedRevision: 1, action: 'undo' }, 'NOT_CONNECTED', /canvas_connect/],
+    ['canvas_inspect', {}, 'NOT_CONNECTED', /canvas_connect.*web editor/],
     ['canvas_inspect', { url: 'https://example.invalid' }, 'INVALID_INPUT', /input schema/],
+    ['canvas_draw_3d', { canvasId: 't', expectedRevision: 1, requestId: 'p', mode: 'apply',
+      ops: [{ kind: 'box', from: [0,0,0], to: [2,3,4], code: 'A1' }] }, 'NOT_CONNECTED', /canvas_connect/],
+    ['canvas_draw_3d', { canvasId: 't', expectedRevision: 1, requestId: 'p', mode: 'apply',
+      ops: [{ kind: 'cells', points: [[0,0,128]], code: 'A1' }] }, 'INVALID_INPUT', /input schema/],
+    ['canvas_draw_3d', { canvasId: 't', expectedRevision: 1, requestId: 'p', mode: 'apply',
+      ops: [{ kind: 'box', from: [0,0,0], to: [0,1,2], code: 'A1', projectId: 'private-project-id' }] }, 'INVALID_INPUT', /input schema/],
     ['gallery_list', {}, 'SCOPE_DENIED', /current connection/],
   ]) {
     const result = await call(name, args);
@@ -46,17 +66,14 @@ test('stdio lists only the canvas tools before pairing and rejects out-of-scope 
   assert.deepEqual(readdirSync(site.home), []);
 });
 
-test('pairing requires an explicit trusted web origin, no MCP arguments control it', t => {
+test('rejects untrusted origins and has no manual pairing command', t => {
   const site = sandbox();
   t.after(site.remove);
   for (const origin of ['http://example.invalid', 'https://user@example.invalid', 'file:///tmp',
     'https://example.invalid/path?q=launch', '*']) {
-    assert.throws(() => site.command('pair', '--origin', origin));
+    assert.throws(() => site.command('serve', '--origin', origin));
   }
-  const code = site.command('pair', '--origin', 'https://canvas.invalid');
-  assert.match(code, /MP1\.\d{4,5}\.[A-Za-z0-9_-]{43}/);
-  assert.equal(statSync(site.home + '/access.json').mode & 0o077, 0);
-  assert.throws(() => site.command('pair', '--origin', 'https://other.invalid'));
-  site.command('forget');
+  assert.throws(() => site.command('pair', '--origin', 'https://canvas.invalid'));
+  assert.throws(() => site.command('attach'));
   assert.deepEqual(readdirSync(site.home), []);
 });

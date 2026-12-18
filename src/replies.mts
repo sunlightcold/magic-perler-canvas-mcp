@@ -1,13 +1,18 @@
 import { z } from 'zod';
-import { LIMITS, ensure, identifier, paletteSystem, publicErrorCode, rectSchema, type CanvasResult, type ToolCall } from './shared.mts';
+import { spatialAxis, spatialPoint, spatialCode, spatialRef, spatialView } from './protocol/spatial.ts';
+import { LIMITS, ensure, identifier, layerAction, paletteSystem, publicErrorCode, rectSchema, type CanvasResult, type ToolCall } from './shared.mts';
 
 const count = z.int().nonnegative();
 const cell = z.string().regex(/^[\p{L}\p{N}_#-]{1,64}$/u);
 const current = z.strictObject({ canvasId: identifier, revision: count });
+const layers = z.array(z.strictObject({
+  index: count, active: z.boolean(), visible: z.boolean(), locked: z.boolean(),
+}));
 const inspection = current.extend({
   entry: z.enum(['attached', 'created']), state: z.enum(['active', 'busy']),
   width: count, height: count, board: z.literal('rectangle'), colorSystem: paletteSystem,
   targetMode: z.enum(['newLayer', 'currentLayer']), targetState: z.enum(['pending', 'ready', 'blocked']),
+  layers: layers.optional(),
   supportedOps: z.array(z.enum(['grid', 'cells', 'line', 'rect', 'flood', 'replace'])).max(6),
   limits: z.strictObject({ maxBytes: count, maxCells: count, maxOps: count }),
   undoOperationId: identifier.nullable(), redoOperationId: identifier.nullable(),
@@ -22,9 +27,38 @@ const unchanged = drawing.extend({ status: z.literal('no_change') });
 const history = write.extend({
   status: z.literal('applied'), action: z.enum(['undo', 'redo']), operationId: identifier,
 });
-const receipt = z.union([applied, previewed, unchanged, history, z.strictObject({ code: publicErrorCode })]);
+const layerChange = write.extend({
+  status: z.enum(['applied', 'no_change']), action: layerAction, layers, operationId: identifier.optional(),
+});
+const scene = current.extend({
+  kind: z.literal('3d'), entry: z.enum(['attached', 'created']), state: z.enum(['active', 'busy']),
+  colorSystem: paletteSystem, total: count, objects: count, parts: count, bounds: z.strictObject({
+    min: spatialPoint, max: spatialPoint,
+  }).nullable(),
+  undoOperationId: identifier.nullable(), redoOperationId: identifier.nullable(),
+  limits: z.strictObject({ maxBytes: count, maxCells: count, maxOps: count, maxSceneCells: count }),
+});
+const spatialWrite = write.extend({ kind: z.literal('3d'), changedCells: count, beadDelta: z.int(), parts: count });
+const sceneApplied = spatialWrite.extend({ status: z.literal('applied'), operationId: identifier });
+const sceneDraw = z.union([sceneApplied, spatialWrite.extend({ status: z.literal('no_change') }),
+  spatialWrite.extend({ status: z.literal('previewed'), previewId: identifier, expiresInMs: count })]);
+const page = current.extend({ total: count, nextCursor: count.nullable() });
+const node = z.strictObject({
+  id: spatialRef, parent: spatialRef.nullable(), type: z.enum(['group', 'body', 'part']),
+  locked: z.boolean(), axis: spatialAxis.nullable(), count,
+});
+const sceneRead = z.discriminatedUnion('view', [
+  page.extend({ view: z.literal('objects'), items: z.array(node).max(1024) }),
+  page.extend({ view: z.literal('cells'), items: z.array(z.strictObject({
+    point: spatialPoint, code: spatialCode, id: spatialRef,
+  })).max(1024) }),
+  page.extend({ view: z.literal('check'), items: z.array(z.strictObject({
+    id: spatialRef, split: z.boolean(), pieces: count, isolated: z.boolean(), weak: count, singles: count,
+  })).max(1024) }),
+]);
+const receipt = z.union([sceneDraw, layerChange, applied, previewed, unchanged, history, z.strictObject({ code: publicErrorCode })]);
 const pageResults = {
-  canvas_inspect: z.union([inspection, z.strictObject({ state: z.literal('paused') })]),
+  canvas_inspect: z.union([inspection, scene, z.strictObject({ state: z.literal('paused') })]),
   canvas_palette: current.extend({
     colors: z.array(z.strictObject({ code: cell, hex: z.string().regex(/^#[a-f0-9]{6}([a-f0-9]{2})?$/i) })).max(LIMITS.palette),
     nextCursor: identifier.nullable(),
@@ -37,8 +71,15 @@ const pageResults = {
     rect: rectSchema, width: count.max(LIMITS.side), height: count.max(LIMITS.side), total: count,
     png: z.string().max(Math.ceil(LIMITS.png / 3) * 4).startsWith('iVBORw0KGgo').base64(),
   }),
+  canvas_layer: layerChange,
   canvas_draw: z.union([applied, previewed, unchanged]),
-  canvas_commit: applied,
+  canvas_read_3d: sceneRead,
+  canvas_draw_3d: sceneDraw,
+  canvas_render_3d: current.extend({
+    view: spatialView, width: count.max(LIMITS.side), height: count.max(LIMITS.side), total: count,
+    png: z.string().max(Math.ceil(LIMITS.png / 3) * 4).startsWith('iVBORw0KGgo').base64(),
+  }),
+  canvas_commit: z.union([applied, sceneApplied]),
   canvas_history: history,
   canvas_result: z.strictObject({
     status: z.enum(['applied', 'no_change', 'previewed', 'processing', 'rejected', 'cancelled', 'unknown']),
@@ -47,8 +88,8 @@ const pageResults = {
 };
 
 /** Never forward arbitrary browser objects, even from an authenticated peer. */
-export function checkedReply(request: ToolCall, value: unknown, canvasId: string): CanvasResult {
-  ensure(request.name !== 'canvas_create', 'SCOPE_DENIED');
+export function checkedReply(request: ToolCall, value: unknown, canvasId: string, kind: '2d' | '3d' = '2d'): CanvasResult {
+  ensure(request.name !== 'canvas_create' && request.name !== 'canvas_connect', 'SCOPE_DENIED');
   const parsed = pageResults[request.name].safeParse(value);
   ensure(parsed.success, 'SCOPE_DENIED');
   const data = parsed.data;
@@ -56,6 +97,15 @@ export function checkedReply(request: ToolCall, value: unknown, canvasId: string
   if (snapshot && 'canvasId' in snapshot) ensure(snapshot.canvasId === canvasId, 'SCOPE_DENIED');
   if (snapshot && 'requestId' in snapshot) {
     ensure('requestId' in request.args && snapshot.requestId === request.args.requestId, 'SCOPE_DENIED');
+  }
+  if (snapshot && ('kind' in snapshot || 'board' in snapshot || 'changedCells' in snapshot)) {
+    ensure(('kind' in snapshot) === (kind === '3d'), 'SCOPE_DENIED');
+  }
+  if ('view' in data) {
+    ensure((request.name === 'canvas_read_3d' || request.name === 'canvas_render_3d') &&
+      data.view === request.args.view, 'SCOPE_DENIED');
+    if ('items' in data) ensure(request.name === 'canvas_read_3d' &&
+      data.items.length <= (request.args.limit ?? 256), 'SCOPE_DENIED');
   }
   if ('rows' in data) {
     ensure(request.name === 'canvas_read', 'SCOPE_DENIED');

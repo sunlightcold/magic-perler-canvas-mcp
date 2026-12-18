@@ -17,7 +17,7 @@ globalThis.fetch = async (url, options) => {
     name, version, tag: 'v' + version, serverName: 'perler_canvas', transport: 'stdio',
     asset: name + '-' + version + '.mjs', sha256: 'a'.repeat(64),
     canvasCompatibility: {
-      minimumHelperVersion: mode === 'required' ? version : '0.1.0-preview.2', supportedProtocols: ['canvas.v1'],
+      minimumHelperVersion: mode === 'required' ? version : '0.1.0-preview.8', supportedProtocols: ['canvas.v2'],
     },
   });
 };

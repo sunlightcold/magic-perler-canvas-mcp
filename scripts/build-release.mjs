@@ -48,9 +48,9 @@ const manifest = JSON.stringify({
   name: pkg.name, version: pkg.version, tag: 'v' + pkg.version, transport: 'stdio',
   asset, sha256: digest(script), node: pkg.engines.node, command: 'node', args: ['<verified-absolute-path>', 'serve'],
   canvasCompatibility: pkg.canvasCompatibility,
-  serverName: 'perler_canvas', requiresUserPairing: true,
-  tools: ['canvas_create', 'canvas_inspect', 'canvas_palette', 'canvas_read', 'canvas_render',
-    'canvas_draw', 'canvas_commit', 'canvas_history', 'canvas_result'],
+  serverName: 'perler_canvas', requiresUserPairing: false,
+  tools: ['canvas_connect', 'canvas_create', 'canvas_inspect', 'canvas_palette', 'canvas_read', 'canvas_render',
+    'canvas_layer', 'canvas_draw', 'canvas_read_3d', 'canvas_render_3d', 'canvas_draw_3d', 'canvas_commit', 'canvas_history', 'canvas_result'],
 }, null, 2) + '\n';
 const files = [
   [asset, script],

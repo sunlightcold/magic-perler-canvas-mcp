@@ -4,11 +4,19 @@
 
 ## Install with one prompt
 
+Already in the editor? Choose **Canvas assistant → Copy for AI** and paste the prompt into your AI chat along with what you want to draw. To install separately, send this message.
+
 ```text
 Install 幻彩拼豆 Canvas MCP from https://github.com/sunlightcold/magic-perler-canvas-mcp
 ```
 
-After installation, run the pairing command in your terminal and follow the first-time pairing steps below.
+## Connect to a specific canvas
+
+A prompt copied from **Canvas assistant** includes a reference to that editor tab.
+
+1. Check for `perler_canvas` in the current client. [Install it](INSTALL.en.md#manual-installation) if missing. If it is configured but its tools are unavailable, keep the editor tab open and reload the client.
+2. Check that `canvas_connect` accepts `editorRef`. For 3D, check that `canvas_draw_3d` supports `panel`. [Upgrade](INSTALL.en.md#check-for-updates-and-upgrade) if either required feature is missing.
+3. Pass the 12 characters after `#` to `canvas_connect` as `editorRef`. For a 3D scene, include `kind: "3d"`. Confirm the connection with `canvas_inspect`. If the reference has expired, copy a fresh prompt from the original pattern.
 
 ## Manual installation
 
@@ -51,34 +59,18 @@ claude mcp add --transport stdio --scope user perler_canvas -- "<node>" "<helper
 
 ### Verify the installation
 
-Reload your client and check that `perler_canvas` is running. Before pairing, `NOT_CONNECTED` means the helper is waiting for a canvas.
+Check that `perler_canvas` is running and `canvas_connect` accepts `editorRef`. Reload the client if needed.
 
-## First-time pairing
+## Start drawing
 
-Keep your client running. Choose one command below and run it in your terminal. Use the 幻彩拼豆 site’s scheme, host, and port if needed for `<site origin>`. Omit the page path and trailing slash. Enter the code only in the web editor within 90 seconds.
+Both editors use `perler_canvas`. On a site with the 3D editor, try “Start a new 3D scene and make a cat that slots into a base.”
 
-**Create new canvases and edit existing patterns**
+- **Start from scratch** — Say “Draw a lighthouse on a 31 × 31 canvas.” Your AI opens a blank pattern in the default browser. The browser may ask for local network access.
+- **Continue a pattern** — Open it in your default browser and ask “Add a moon to the current canvas.” When several patterns are open, the assistant selects the most recently used editor.
+- **Specify a particular tab** — Copy the prompt from **Canvas assistant** in that tab. Copy it again if the tab closes or reloads.
+- **Pause or stop** — Use the floating controls on the canvas. Stopping ends this connection and keeps your work.
 
-```sh
-node "<helper>" pair --origin "<site origin>" --allow-create --locale en
-```
-
-Once you have the code, ask your AI to create a canvas. On the page that opens, enter the code and select **Pair and allow creation**. You can now create canvases from chat using the same browser profile. The default size is 50 × 50 cells. The `--locale en` option opens new canvases in English.
-
-**Edit existing patterns only**
-
-```sh
-node "<helper>" pair --origin "<site origin>"
-```
-
-Open the pattern, select **Desktop drawing** → **Connect assistant**, and enter the code. Choose **Draw on a new layer** to create a separate layer on the first stroke, or **Draw on the current layer** to edit existing pixels.
-
-### Reconnect or change settings
-
-- **Connect an existing pattern.** Run `node "<helper>" attach`. Select **Connect assistant** and choose a layer in the target editor within 90 seconds. Before switching patterns, select **Disconnect** and wait for the current pattern to finish saving.
-- **Expired code.** Run the same `pair` command again to get a fresh code.
-- **Connection issues.** Check that your desktop browser allows local network access for the site. Use HTTPS, or `http://localhost` or `http://127.0.0.1` for local development. The browser needs Web Locks, Web Crypto, IndexedDB, and BroadcastChannel.
-- **Change sites or creation permissions.** Select **Forget assistant** in the editor, run `node "<helper>" forget`, and pair again with the new options.
+Your AI can create and switch pixel layers, draw directly, and undo or redo steps in the editor history, including your own latest stroke.
 
 ## Check for updates and upgrade
 
@@ -98,4 +90,4 @@ To turn off online checks, append `--offline` to the client’s `serve` argument
 
 ## Uninstall
 
-Save the pattern, disconnect, and select **Forget assistant** in the web editor. Run `node "<helper>" forget` to clear the local pairing. Remove `perler_canvas` from the client, then delete the helper’s installation directory. In Codex, use `codex mcp remove perler_canvas`.
+Stop drawing, remove `perler_canvas` from your client, then delete its installation directory. In Codex, run `codex mcp remove perler_canvas`.

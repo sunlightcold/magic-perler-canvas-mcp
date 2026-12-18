@@ -4,7 +4,6 @@ import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { build } from 'esbuild';
 import { WebSocket } from 'ws';
 import { sandbox } from './client.mjs';
@@ -13,14 +12,71 @@ import { testHost, launches, waitFor } from './kit.mjs';
 const origin = 'https://canvas.invalid';
 await build({ entryPoints: ['src/shared.mts'], outfile: 'dist/test-shared.mjs', platform: 'node',
   target: 'node22', packages: 'external', format: 'esm', bundle: true });
-const { parsePairing, importBinding, channelKeys, randomKey, CANVAS_VERSION, SOCKET_PATH } =
+const { parseLaunch, exchangeKeys, channelKeys, randomKey, CANVAS_VERSION, SOCKET_PATH } =
   await import('../dist/test-shared.mjs');
 
-function permit(site) {
-  return parsePairing(site.command('pair', '--origin', origin, '--allow-create'));
+async function connectEditor(site, args = {}) {
+  const host = await site.connect({}, await testHost(origin));
+  assert.equal((await host.call('canvas_connect', args)).structuredContent.status, 'processing');
+  const setup = parseLaunch(new URL(launches(site.home)[0]).hash);
+  return { host, setup };
 }
 
 const address = setup => 'ws://127.0.0.1:' + setup.port + SOCKET_PATH;
+
+test('fresh desktop opens a single blank editor without setup, credentials or browsing other work', async t => {
+  const site = sandbox();
+  t.after(site.remove);
+  const host = await site.connect({}, await testHost());
+  t.after(host.close);
+  const args = { requestId: 'new-blank', width: 104, height: 104 };
+  const results = await Promise.all([host.call('canvas_create', args), host.call('canvas_create', args)]);
+  for (const result of results) {
+    assert.equal(result.structuredContent.phase, 'opening');
+    assert.doesNotMatch(JSON.stringify(result), /launch|MP1\.|127\.0\.0\.1|https:/);
+  }
+  const [target] = await waitFor(() => launches(site.home).length && launches(site.home));
+  assert.equal(launches(site.home).length, 1);
+  const url = new URL(target);
+  assert.equal(url.origin, 'https://pindou.ciya.club');
+  assert.equal(url.pathname, '/canvas/new');
+  assert.equal(url.search, '');
+  assert.match(url.hash, /^#create=v2\.[\w-]{36}\.\d{4,5}\.[\w-]{87}$/);
+  assert.throws(() => readFileSync(resolve(site.home, 'access.json')), { code: 'ENOENT' });
+  const launch = parseLaunch(url.hash);
+  assert.equal(parseLaunch(url.hash + '&url=elsewhere'), undefined);
+  assert.equal(parseLaunch(url.hash.replace('.' + launch.port + '.', '.443.')), undefined);
+  await denied(address(launch), { origin: 'https://foreign.invalid' });
+  const ws = new WebSocket(address(launch), { origin: url.origin });
+  const { server } = JSON.parse(String((await once(ws, 'message'))[0]));
+  const exchange = await exchangeKeys();
+  const browser = randomKey();
+  const channel = await channelKeys({
+    server, browser, port: launch.port, origin: url.origin, binding: await exchange.bind(launch.publicKey),
+  }, 'page');
+  const data = await channel.seal({ launch: 'different-invitation', pairing: false });
+  const closed = once(ws, 'close');
+  ws.send(JSON.stringify({ version: CANVAS_VERSION, publicKey: exchange.publicKey, browser, data }));
+  await closed;
+  assert.equal((await host.call('canvas_result', { requestId: args.requestId, scope: 'create' })).structuredContent.phase, 'opening');
+});
+
+test('same server can launch a spatial scene without fabricating a 2D width or accepting an arbitrary origin', async t => {
+  const site = sandbox();
+  t.after(site.remove);
+  const host = await site.connect({}, await testHost(origin));
+  t.after(host.close);
+  const args = { kind: '3d', requestId: 'model' };
+  for (const extra of [{ width: 10, height: 10 }, { origin: 'https://other.invalid' }, { projectId: 'secret' }])
+    assert.equal((await host.call('canvas_create', { ...args, ...extra })).structuredContent.code, 'INVALID_INPUT');
+  assert.equal((await host.call('canvas_create', args)).structuredContent.phase, 'opening');
+  const target = new URL(await waitFor(() => launches(site.home)[0]));
+  assert.equal(target.origin, origin);
+  assert.equal(target.pathname, '/design3d/');
+  assert.equal(parseLaunch(target.hash).kind, '3d');
+  assert.equal((await host.call('canvas_create', { requestId: 'model' })).structuredContent.code, 'REQUEST_ID_CONFLICT');
+  assert.equal(launches(site.home).length, 1);
+});
 
 async function denied(url, options) {
   return new Promise((resolve, reject) => {
@@ -35,22 +91,84 @@ async function handshake(setup, override = {}) {
   const hello = JSON.parse(String((await once(ws, 'message'))[0]));
   const browser = randomKey();
   assert.equal(hello.version, CANVAS_VERSION);
+  const exchange = await exchangeKeys();
   const channel = await channelKeys({
-    origin, browser, port: setup.port, server: hello.server, binding: await importBinding(setup.secret),
+    origin, browser, port: setup.port, server: hello.server, binding: await exchange.bind(setup.publicKey),
   }, 'page');
-  const data = await channel.seal({ launch: null, pairing: true });
+  const data = await channel.seal({ launch: setup.launch, pairing: false });
   const answer = Promise.race([
     once(ws, 'message').then(([frame]) => channel.open(String(frame))),
     once(ws, 'close').then(() => null),
   ]);
-  ws.send(JSON.stringify({ version: CANVAS_VERSION, browser, data, ...override }));
+  ws.send(JSON.stringify({ version: CANVAS_VERSION, browser, data, publicKey: exchange.publicKey, ...override }));
   return { ws, channel, response: await answer };
 }
 
-test('no capabilities before mutual authentication and immediate revoke on credentials removal', async () => {
+test('automatic launches use canvas.v2 and reject v1 before granting access', async t => {
   const site = sandbox();
-  const setup = permit(site);
-  const host = await site.connect();
+  t.after(site.remove);
+  const { host, setup } = await connectEditor(site);
+  t.after(host.close);
+  assert.equal(CANVAS_VERSION, 'canvas.v2');
+  assert.equal(SOCKET_PATH, '/canvas/v2');
+  assert.equal(setup.version, 'canvas.v2');
+  const fragment = new URL(launches(site.home)[0]).hash;
+  assert.match(fragment, /^#connect=v2\./);
+  assert.equal(parseLaunch(fragment.replace('v2.', 'v3.')), undefined);
+  assert.equal(parseLaunch(fragment.replace('v2.', 'v1.')), undefined);
+  await denied('ws://127.0.0.1:' + setup.port + '/canvas/v1', { origin });
+  assert.equal((await handshake(setup, { version: 'canvas.v1' })).response, null);
+  assert.equal((await host.call('canvas_inspect')).structuredContent.state, 'connecting');
+  assert.equal((await handshake(setup)).response.launch, setup.launch);
+});
+
+test('only an explicit connect request opens the editor switchboard and it never starts a blank', async t => {
+  const site = sandbox();
+  t.after(site.remove);
+  const host = await site.connect({}, await testHost());
+  t.after(host.close);
+  assert.equal((await host.call('canvas_inspect')).structuredContent.code, 'NOT_CONNECTED');
+  assert.equal(launches(site.home).length, 0);
+  assert.equal((await host.call('canvas_connect', { projectId: 'other' })).structuredContent.code, 'INVALID_INPUT');
+  for (const pending of await Promise.all([host.call('canvas_connect'), host.call('canvas_connect')])) {
+    assert.equal(pending.structuredContent.status, 'processing');
+  }
+  assert.equal(launches(site.home).length, 1);
+  assert.match(new URL(launches(site.home)[0]).hash, /^#connect=/);
+  assert.equal((await host.call('canvas_create', { requestId: 'other' })).structuredContent.code, 'SESSION_ACTIVE');
+  assert.equal((await host.call('canvas_inspect')).structuredContent.state, 'connecting');
+});
+
+test('an explicit editor reference reaches only its own launch and is never silently replaced', async t => {
+  const site = sandbox();
+  t.after(site.remove);
+  const host = await site.connect({}, await testHost(origin));
+  t.after(host.close);
+  const editorRef = '9dfd6b21a1b3';
+  for (const invalid of ['other', 'https://example.invalid', 'id-123', editorRef + '.extra']) {
+    assert.equal((await host.call('canvas_connect', { editorRef: invalid })).structuredContent.code, 'INVALID_INPUT');
+  }
+  assert.equal(launches(site.home).length, 0);
+  assert.equal((await host.call('canvas_connect', { editorRef })).structuredContent.status, 'processing');
+  const url = new URL(launches(site.home)[0]);
+  assert.equal(parseLaunch(url.hash).editorRef, editorRef);
+  assert.equal(parseLaunch(url.hash.replace('#connect=', '#create=')), undefined);
+  assert.equal((await host.call('canvas_connect', { editorRef })).structuredContent.status, 'processing');
+  assert.equal((await host.call('canvas_connect', { editorRef: 'da7532a321bc' })).structuredContent.code, 'SESSION_ACTIVE');
+  assert.equal((await host.call('canvas_connect')).structuredContent.code, 'SESSION_ACTIVE');
+  assert.equal(launches(site.home).length, 1);
+  const { ws, channel } = await handshake(parseLaunch(url.hash));
+  const closed = once(ws, 'close');
+  ws.send(await channel.seal({
+    kind: 'ready', editorRef: 'da7532a321bc', canvasId: 'wrong', revision: 1, colorSystem: 'MARD', width: 1, height: 1,
+  }));
+  await closed;
+  assert.equal((await host.call('canvas_inspect')).structuredContent.code, 'NOT_CONNECTED');
+});
+
+test('only the launched editor can connect and replaying a packet revokes the session', async () => {
+  const site = sandbox();
+  const { host, setup } = await connectEditor(site);
   try {
     await host.call('canvas_inspect');
     const url = address(setup);
@@ -58,11 +176,11 @@ test('no capabilities before mutual authentication and immediate revoke on crede
     await denied(url, { origin: 'https://foreign.invalid' });
     await denied(url + '?unsafe', { origin });
     await denied(url, { origin, headers: { Host: 'example.invalid' } });
-    assert.equal((await handshake({ ...setup, secret: randomKey() })).response, null);
+    assert.equal((await handshake({ ...setup, launch: randomKey() })).response, null);
     assert.equal((await handshake(setup, { version: 'wrong' })).response, null);
-    assert.equal((await host.call('canvas_inspect')).structuredContent.code, 'NOT_CONNECTED');
+    assert.equal((await host.call('canvas_inspect')).structuredContent.state, 'connecting');
     const { response, ws, channel } = await handshake(setup);
-    assert.notEqual(response.binding, setup.secret);
+    assert.equal(response.binding, undefined);
     assert.equal(response.size, null);
     await denied(url, { origin });
     const frame = await channel.seal({
@@ -73,11 +191,7 @@ test('no capabilities before mutual authentication and immediate revoke on crede
     ws.send(frame);
     await closed;
     assert.equal((await host.call('canvas_inspect')).structuredContent.code, 'NOT_CONNECTED');
-    site.command('attach');
-    await delay(400);
-    assert.equal((await handshake(setup)).response, null);
-    site.command('forget');
-    assert.equal((await host.call('canvas_inspect')).structuredContent.code, 'NOT_CONNECTED');
+    assert.equal(response.launch, setup.launch);
     await denied(url, { origin });
   } finally {
     await host.close();
@@ -87,12 +201,12 @@ test('no capabilities before mutual authentication and immediate revoke on crede
 
 test('cross-process receipt survives restart without storing artwork or launching twice', async () => {
   const site = sandbox();
-  permit(site);
+  writeFileSync(resolve(site.home, 'access.json'), '{"allowCreate":false}');
   const entry = await testHost();
   const args = { requestId: 'private-id', width: 20, height: 24 };
   let host = await site.connect({}, entry);
   try {
-    assert.equal((await host.call('canvas_create', args)).structuredContent.phase, 'setup');
+    assert.equal((await host.call('canvas_create', args)).structuredContent.phase, 'opening');
     await waitFor(() => launches(site.home).length > 0);
     await host.close();
     host = await site.connect({}, entry);
@@ -100,15 +214,44 @@ test('cross-process receipt survives restart without storing artwork or launchin
     assert.equal((await host.call('canvas_create', { ...args, width: 21 })).structuredContent.code, 'REQUEST_ID_CONFLICT');
     assert.equal((await host.call('canvas_result', { scope: 'create', requestId: args.requestId })).structuredContent.status, 'unknown');
     assert.equal(launches(site.home).length, 1);
-    const file = resolve(site.home, 'access.json');
-    const access = JSON.parse(readFileSync(file, 'utf8'));
-    access.attachUntil = Date.now() - 1;
-    writeFileSync(file, JSON.stringify(access));
-    assert.equal((await host.call('canvas_create', { requestId: 'next' })).structuredContent.code, 'SETUP_REQUIRED');
+    assert.equal((await host.call('canvas_create', { requestId: 'next' })).structuredContent.phase, 'opening');
+    assert.equal(readFileSync(resolve(site.home, 'access.json'), 'utf8'), '{"allowCreate":false}');
   } finally {
     await host.close();
     site.remove();
   }
+});
+
+test('a rate-limited fourth creation keeps the third canvas connected and its receipt live', async t => {
+  const site = sandbox();
+  t.after(site.remove);
+  const host = await site.connect({}, await testHost(origin));
+  t.after(host.close);
+  const receipt = requestId => host.call('canvas_result', { scope: 'create', requestId });
+  for (const requestId of ['first', 'second', 'third']) {
+    const created = await host.call('canvas_create', { requestId, kind: '3d' });
+    assert.equal(created.structuredContent.phase, 'opening');
+    const { ws, channel } = await handshake(parseLaunch(new URL(launches(site.home).at(-1)).hash));
+    const state = { canvasId: 'scene-' + requestId, revision: 1, colorSystem: 'MARD' };
+    ws.send(await channel.seal({ kind: 'restoring' }));
+    ws.send(await channel.seal({ kind: 'ready3d', ...state }));
+    ws.on('message', async raw => {
+      const request = await channel.open(String(raw));
+      assert.equal(request.name, 'canvas_inspect');
+      ws.send(await channel.seal({ kind: 'result', id: request.id, result: {
+        ...state, kind: '3d', entry: 'created', state: 'active', total: 0, objects: 0, parts: 0, bounds: null,
+        undoOperationId: null, redoOperationId: null, limits: { maxBytes: 1024, maxCells: 64, maxOps: 8, maxSceneCells: 512 },
+      } }));
+    });
+    await waitFor(async () => (await receipt(requestId)).structuredContent.status === 'ready', 2000);
+  }
+  assert.equal((await receipt('second')).structuredContent.code, 'SESSION_ENDED');
+  const rejected = await host.call('canvas_create', { requestId: 'fourth' });
+  assert.equal(rejected.structuredContent.code, 'RATE_LIMITED');
+  assert.equal(launches(site.home).length, 3);
+  const current = (await host.call('canvas_inspect')).structuredContent;
+  assert.equal(current.canvasId, 'scene-third', current.code);
+  assert.equal((await receipt('third')).structuredContent.canvasId, 'scene-third');
 });
 
 test('ending a new canvas drops the live receipt and bounds the deduplication period', async t => {
@@ -120,7 +263,7 @@ test('ending a new canvas drops the live receipt and bounds the deduplication pe
   const ledger = new Creations(site.home);
   const args = { requestId: 'fresh', width: 21, height: 34 };
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
-  ledger.reserve(args, { pending: false });
+  ledger.reserve(args);
   ledger.progress('restoring');
   ledger.bind({ kind: 'ready', canvasId: 'temporary', revision: 1, width: 21, height: 34, colorSystem: 'MARD' });
   assert.equal(ledger.result('fresh').canvasId, 'temporary');
@@ -128,7 +271,7 @@ test('ending a new canvas drops the live receipt and bounds the deduplication pe
   assert.throws(() => ledger.result('fresh'), /SESSION_ENDED/);
   assert.throws(() => ledger.prior(args), /SESSION_ENDED/);
   assert.throws(() => ledger.prior({ ...args, height: 35 }), /REQUEST_ID_CONFLICT/);
-  ledger.reserve({ requestId: 'expired' }, { pending: true });
+  ledger.reserve({ requestId: 'expired' });
   ledger.end('CANCELLED');
   assert.throws(() => ledger.result('expired'), /CANCELLED/);
   t.mock.timers.tick(24 * 60 * 60 * 1000 + 1000);
@@ -142,8 +285,7 @@ test('does not launch a browser when another process holds the port', async () =
   const server = createServer();
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  site.command('pair', '--origin', origin, '--port', String(server.address().port), '--allow-create');
-  const host = await site.connect({}, await testHost());
+  const host = await site.connect({ CANVAS_TEST_PORT: String(server.address().port) }, await testHost(origin));
   try {
     const result = await host.call('canvas_create', { requestId: 'busy' });
     assert.equal(result.structuredContent.code, 'LAUNCH_FAILED');
@@ -155,10 +297,42 @@ test('does not launch a browser when another process holds the port', async () =
   }
 });
 
+test('3D connection validates the requested view, hides unrelated metadata and rejects 2D commands', async t => {
+  const site = sandbox();
+  t.after(site.remove);
+  const { host, setup } = await connectEditor(site, { kind: '3d' });
+  t.after(host.close);
+  const { ws, channel, response } = await handshake(setup);
+  assert.equal(response.kind, '3d');
+  assert.equal(response.allowCreate, false);
+  ws.send(await channel.seal({ kind: 'ready3d', canvasId: 'spatial', revision: 1, colorSystem: 'MARD' }));
+  await waitFor(async () => (await host.call('canvas_result', { canvasId: 'wrong', requestId: 'probe' }))
+    .structuredContent.code === 'SCOPE_DENIED');
+  const current = { canvasId: 'spatial', expectedRevision: 1 };
+  assert.equal((await host.call('canvas_layer', { ...current, requestId: 'wrong', action: 'create' }))
+    .structuredContent.code, 'SCOPE_DENIED');
+  async function read(result) {
+    const event = once(ws, 'message', { signal: AbortSignal.timeout(2000) });
+    const pending = host.call('canvas_read_3d', { ...current, view: 'cells', limit: 1 });
+    const request = await channel.open(String((await event)[0]));
+    assert.equal(request.name, 'canvas_read_3d');
+    ws.send(await channel.seal({ kind: 'result', id: request.id, result }));
+    return pending;
+  }
+  const bead = { id: 'n123456789abc', code: 'A1', point: [-1, 0, 1] };
+  const page = { canvasId: 'spatial', revision: 1, view: 'cells', total: 1, items: [bead], nextCursor: null };
+  assert.deepEqual((await read(page)).structuredContent, page);
+  for (const patch of [{ items: [{ ...bead, gallery: 'private-label' }] }, { items: [bead, bead] },
+    { view: 'objects', items: [] }, { canvasId: 'wrong' }]) {
+    const reply = await read({ ...page, ...patch });
+    assert.equal(reply.structuredContent.code, 'SCOPE_DENIED');
+    assert.doesNotMatch(JSON.stringify(reply), /gallery|private-label/);
+  }
+});
+
 test('bound non-Latin palette is valid, unsolicited metadata is never forwarded', async () => {
   const site = sandbox();
-  const setup = permit(site);
-  const host = await site.connect();
+  const { host, setup } = await connectEditor(site);
   try {
     await host.call('canvas_inspect');
     const { ws, channel } = await handshake(setup);
@@ -187,8 +361,7 @@ test('bound non-Latin palette is valid, unsolicited metadata is never forwarded'
 
 test('only protocol errors and documented field paths reach the client, including queried receipts', async t => {
   const site = sandbox();
-  const setup = permit(site);
-  const host = await site.connect();
+  const { host, setup } = await connectEditor(site);
   t.after(async () => { await host.close(); site.remove(); });
   await host.call('canvas_inspect');
   const { ws, channel } = await handshake(setup);
