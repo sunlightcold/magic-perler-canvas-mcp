@@ -53,13 +53,14 @@ The helper checks the 30 most recent GitHub releases for a matching ZIP and comp
 
 1. Match the versions in `package.json` and `package-lock.json`. Check that the compatibility range includes the current helper and protocol. Give each published build a unique version.
 2. Run `npm run build:release`. Review the version, filename, compatibility range, and SHA-256 in `dist/release/install.json`. Once verified, run `npm run prepare:release` to update the root manifest.
-3. Run `npm run check` again and verify `dist/release/SHA256SUMS`. Place these six files at the root of the ZIP.
+3. Run `npm run check` again and verify `dist/release/SHA256SUMS`. Place these seven files at the root of the ZIP.
 
 ```text
 magic-perler-canvas-mcp-<version>.mjs
 install.json
 INSTALL.md
 INSTALL.en.md
+red-bot.json
 SHA256SUMS
 THIRD-PARTY-NOTICES.txt
 ```

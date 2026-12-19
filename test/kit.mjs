@@ -1,4 +1,5 @@
 import { build } from 'esbuild';
+import { createHash } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -18,7 +19,9 @@ export async function waitFor(check, timeout = 15000) {
 
 export async function testHost(origin) {
   const root = join(import.meta.dirname, '..');
-  const outfile = join(root, origin ? 'dist/test-site-host.mjs' : 'dist/test-host.mjs');
+  // The browser suite and the mock site can build at the same time for different origins.
+  const site = origin && createHash('sha256').update(origin).digest('hex').slice(0, 16);
+  const outfile = join(root, site ? 'dist/test-site-host-' + site + '.mjs' : 'dist/test-host.mjs');
   await build({ absWorkingDir: root, entryPoints: ['test/host.mts'], outfile, platform: 'node', bundle: true,
     target: 'node22', packages: 'external', format: 'esm',
     define: { 'process.env.CANVAS_TEST_ORIGIN': origin ? JSON.stringify(origin) : 'undefined' } });

@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { createServer } from 'node:net';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -10,6 +12,12 @@ import { sandbox } from './client.mjs';
 import { testHost, launches, waitFor } from './kit.mjs';
 
 const origin = 'https://canvas.invalid';
+test('parallel test sites keep distinct launch targets', async () => {
+  const [mock, local] = await Promise.all([testHost(origin), testHost('http://localhost:3172')]);
+  assert.notEqual(mock, local);
+  assert.ok(readFileSync(mock, 'utf8').includes(origin));
+  assert.ok(readFileSync(local, 'utf8').includes('http://localhost:3172'));
+});
 await build({ entryPoints: ['src/shared.mts'], outfile: 'dist/test-shared.mjs', platform: 'node',
   target: 'node22', packages: 'external', format: 'esm', bundle: true });
 const { parseLaunch, exchangeKeys, channelKeys, randomKey, CANVAS_VERSION, SOCKET_PATH } =
@@ -23,6 +31,36 @@ async function connectEditor(site, args = {}) {
 }
 
 const address = setup => 'ws://127.0.0.1:' + setup.port + SOCKET_PATH;
+
+for (const platform of ['win32', 'darwin', 'linux']) test(platform + ' passes the whole invitation and rejects failed launches', async t => {
+  const outfile = 'dist/test-launch-' + platform + '.mjs';
+  await build({ entryPoints: ['src/creation.mts'], outfile, platform: 'node',
+    target: 'node22', packages: 'external', format: 'esm', bundle: true, define: { 'process.platform': JSON.stringify(platform) } });
+  const { openBrowser } = await import('../' + outfile);
+  const url = new URL('http://localhost:3000/design3d/#connect3d=v2.example.54321.example.123456abcdef');
+  let exitCode = 1;
+  const launcher = t.mock.method(childProcess, 'spawn', () => {
+    const child = Object.assign(new EventEmitter(), { unref() {} });
+    queueMicrotask(() => child.emit('exit', exitCode));
+    return child;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { launcher.mock.restore(); syncBuiltinESMExports(); });
+  await assert.rejects(openBrowser(url));
+  exitCode = 0;
+  await openBrowser(url);
+  const [program, args, options] = launcher.mock.calls[1].arguments;
+  assert.equal(options.shell, false);
+  assert.equal(options.windowsHide, true);
+  if (platform === 'win32') {
+    assert.match(program, /powershell\.exe$/i);
+    assert.equal(options.env.MAGIC_PERLER_LAUNCH_URL, url.href);
+    assert.ok(!args.join(' ').includes(url.hash));
+  } else {
+    assert.equal(program, platform === 'darwin' ? '/usr/bin/open' : 'xdg-open');
+    assert.deepEqual(args, [url.href]);
+  }
+});
 
 test('fresh desktop opens a single blank editor without setup, credentials or browsing other work', async t => {
   const site = sandbox();
@@ -295,6 +333,69 @@ test('does not launch a browser when another process holds the port', async () =
     await host.close();
     site.remove();
   }
+});
+
+test('model recipes use only checked v2 requests, paged colors, one preview, QA and an iso PNG', async t => {
+  const site = sandbox();
+  t.after(site.remove);
+  const { host, setup } = await connectEditor(site, { kind: '3d' });
+  t.after(host.close);
+  const { ws, channel } = await handshake(setup);
+  const stamp = { canvasId: 'recipe', revision: 7 };
+  ws.send(await channel.seal({ kind: 'ready3d', ...stamp, colorSystem: 'MARD' }));
+  await waitFor(async () => (await host.call('canvas_result', { canvasId: 'wrong', requestId: 'probe' }))
+    .structuredContent.code === 'SCOPE_DENIED');
+  const args = {
+    canvasId: 'recipe', expectedRevision: 7, requestId: 'make', name: '小灯',
+    forms: [{ kind: 'box', origin: [0, 0, 0], size: [4, 2, 3], color: '#ff0011' }]
+  };
+  const state = {
+    ...stamp, entry: 'created', state: 'active', kind: '3d', colorSystem: 'MARD', total: 0, objects: 0,
+    parts: 0, bounds: null, undoOperationId: null, redoOperationId: null,
+    limits: { maxBytes: 262144, maxOps: 64, maxCells: 16384, maxSceneCells: 50000 }
+  };
+  async function step(name, result) {
+    const [frame] = await once(ws, 'message', { signal: AbortSignal.timeout(3000) });
+    const request = await channel.open(String(frame));
+    assert.equal(request.name, name);
+    if (name !== 'canvas_inspect') {
+      assert.equal(request.args.canvasId, stamp.canvasId);
+      assert.equal(request.args.expectedRevision, stamp.revision);
+    }
+    const reply = typeof result === 'function' ? result(request.args) : result;
+    ws.send(await channel.seal({ kind: 'result', id: request.id, result: reply }));
+    return request.args;
+  }
+  const stale = host.call('canvas_model_3d', args);
+  await step('canvas_inspect', { ...state, revision: 8 });
+  assert.equal((await stale).structuredContent.code, 'STALE_REVISION');
+  const trial = host.call('canvas_model_3d', args);
+  await step('canvas_inspect', state);
+  await step('canvas_palette', { ...stamp, colors: [{ code: 'X1', hex: '#101010' }], nextCursor: 'next' });
+  const second = await step('canvas_palette', { ...stamp, colors: [{ code: 'X2', hex: '#FF0011' }], nextCursor: null });
+  assert.equal(second.cursor, 'next');
+  const previewId = 'verified';
+  await step('canvas_draw_3d', ({ mode, ops, model, requestId }) => {
+    assert.equal(mode, 'preview');
+    assert.deepEqual(ops.map(op => op.plane), ['xz', 'xz', 'xy']);
+    return {
+      ...stamp, requestId, status: 'previewed', previewId, expiresInMs: 120000, kind: '3d', total: 24,
+      changedCells: 24, beadDelta: 24, parts: 3, model: {
+        name: model.name, partNames: model.partNames,
+        ids: ['n111111111111', 'n222222222222', 'n333333333333'], groupId: 'n444444444444', offset: [23, 24, 0]
+      }
+    };
+  });
+  const qa = await step('canvas_read_3d', { ...stamp, view: 'check', items: [], total: 0, nextCursor: null });
+  assert.equal(qa.previewId, previewId);
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const render = await step('canvas_render_3d', { ...stamp, view: 'iso', width: 1, height: 1, total: 24, png });
+  assert.equal(render.previewId, previewId);
+  const result = await trial;
+  assert.equal(result.structuredContent.previewId, previewId);
+  assert.equal(result.structuredContent.plan.colors['#FF0011'], 'X2');
+  assert.equal(result.content[1].data, png);
+  assert.equal(result.structuredContent.png, undefined);
 });
 
 test('sends a named model as one editor preview and validates its layout receipt', async t => {

@@ -53,13 +53,14 @@ CANVAS_CODEX_BIN="$(command -v codex)" npm run test:codex
 
 1. 每次发布使用新的版本号，同步更新 `package.json` 和 `package-lock.json`，确认兼容范围覆盖当前助手和画布协议。
 2. 运行 `npm run build:release`，核对 `dist/release/install.json` 的版本、文件名、兼容范围和 SHA-256。确认无误后运行 `npm run prepare:release` 更新仓库根目录的清单。
-3. 再次运行 `npm run check`，检查 `dist/release/SHA256SUMS`。将以下六个文件放在 ZIP 根目录。
+3. 再次运行 `npm run check`，检查 `dist/release/SHA256SUMS`。将以下七个文件放在 ZIP 根目录。
 
 ```text
 magic-perler-canvas-mcp-<版本>.mjs
 install.json
 INSTALL.md
 INSTALL.en.md
+red-bot.json
 SHA256SUMS
 THIRD-PARTY-NOTICES.txt
 ```

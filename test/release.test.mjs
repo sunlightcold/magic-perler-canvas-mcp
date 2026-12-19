@@ -33,7 +33,8 @@ test('the verified distribution includes both installation guides without requir
   const directory = 'dist/release';
   const { asset } = JSON.parse(readFileSync('install.json'));
   const guides = ['INSTALL.md', 'INSTALL.en.md'];
-  const names = [asset, 'install.json', ...guides, 'THIRD-PARTY-NOTICES.txt'];
+  const names = [asset, 'install.json', ...guides, 'THIRD-PARTY-NOTICES.txt', 'red-bot.json'];
+  assert.equal(readFileSync(join(directory,'red-bot.json'),'utf8'), readFileSync('examples/red-bot.json','utf8'));
   const sums = readFileSync(join(directory, 'SHA256SUMS'), 'utf8').trimEnd().split('\n');
   assert.equal(sums.length, names.length);
   for (const name of names) {

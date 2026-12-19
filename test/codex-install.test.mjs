@@ -56,14 +56,18 @@ test('Codex receives the optional notice and refuses writes after a mandatory up
   const manifest = JSON.parse(readFileSync('install.json'));
   const entry = join(process.cwd(), 'dist/release', manifest.asset);
   const site = sandbox(entry);
-  t.after(site.remove);
+  let host;
+  t.after(async () => {
+    // Windows keeps the test directory locked while it is the host's cwd.
+    await host?.close();
+    site.remove();
+  });
   const opts = isolatedCodexOptions(site.home);
   const preload = new URL('./mock-release.mjs', import.meta.url).href;
   const nodeArgs = ['--import', preload, entry];
   execFileSync(process.env.CANVAS_CODEX_BIN, ['mcp', 'add', manifest.serverName, '--',
     process.execPath, ...nodeArgs, 'serve', '--home', site.home], { ...opts, stdio: 'pipe', timeout: 20000 });
-  const host = await codexHost(site.home);
-  t.after(host.close);
+  host = await codexHost(site.home);
   const inspect = await host.call('canvas_inspect');
   assert.equal(inspect.structuredContent.code, 'NOT_CONNECTED');
   assert.equal(inspect.structuredContent.update.status, 'available');

@@ -11,13 +11,29 @@ const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 const fingerprint = (args: Create) => hash(JSON.stringify(args));
 const dedupeMs = 24 * 60 * 60 * 1000;
 
+// Explorer can open a folder instead of dispatching a localhost URL. Use Windows'
+// registered protocol handler and keep the invitation out of command-line text.
+const windowsOpen = [
+  "$ErrorActionPreference = 'Stop'",
+  '$info = New-Object System.Diagnostics.ProcessStartInfo',
+  '$info.UseShellExecute = $true',
+  '$info.FileName = $env:MAGIC_PERLER_LAUNCH_URL',
+  '$env:MAGIC_PERLER_LAUNCH_URL = $null',
+  '[void][System.Diagnostics.Process]::Start($info)',
+].join('; ');
+
 export function openBrowser(url: URL): Promise<void> {
-  const program = process.platform === 'darwin' ? '/usr/bin/open'
-    : process.platform === 'win32' ? 'explorer.exe' : 'xdg-open';
+  const windows = process.platform === 'win32';
+  const program = windows ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    : process.platform === 'darwin' ? '/usr/bin/open' : 'xdg-open';
+  const args = windows ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', windowsOpen] : [url.href];
   return new Promise((resolve, reject) => {
-    const child = spawn(program, [url.href], { stdio: 'ignore', shell: false, windowsHide: true });
+    const child = spawn(program, args, {
+      stdio: 'ignore', shell: false, windowsHide: true,
+      env: windows ? { ...process.env, MAGIC_PERLER_LAUNCH_URL: url.href } : process.env,
+    });
     child.once('error', reject);
-    child.once('exit', code => code === 0 || process.platform === 'win32' ? resolve() : reject());
+    child.once('exit', code => code === 0 ? resolve() : reject(new Error('Browser launch failed')));
     child.unref();
   });
 }

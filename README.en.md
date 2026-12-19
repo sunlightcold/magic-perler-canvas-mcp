@@ -22,6 +22,12 @@ Once installed, tell your AI what to draw. New patterns open automatically. To c
 
 ## Prompts to try
 
+**Automatic layered model**
+
+> Make a red robot with raised gold ear cups and ice blue eyes. Check pin placement and balance, then show front and isometric previews.
+
+Use `canvas_model_3d` to match the current palette, slice a volume into sheets, add pins and check the preview. It needs no Python or client-specific skill. [Robot data](examples/red-bot.json) · [Modeling guide](TOOLS.en.md#automatic-layered-models)
+
 **Start from an idea**
 
 ```text

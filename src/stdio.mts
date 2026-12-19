@@ -2,13 +2,18 @@ import { Server, type Tool } from '@modelcontextprotocol/server';
 import { StdioServerTransport, serveStdio } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod';
 import { version } from '../package.json';
+import { modelSchema, ModelError } from './model/forms.mts';
+import { parseDesign, previewModel } from './model/preview.mts';
 import { updateNotice, type UpdateNotice } from './updateMonitor.mts';
 import {
-  CanvasError, parseTool, publicFailure, schemas, type CanvasResult, type ToolCall, type ToolName,
+  CanvasError, parseTool, publicFailure, schemas, type CanvasResult, type ToolCall,
 } from './shared.mts';
 
+const toolsByName = { ...schemas, canvas_model_3d: modelSchema };
+type ToolName = keyof typeof toolsByName;
 const descriptions: Record<ToolName, string> = {
-  canvas_create: 'For a new pattern in 幻彩拼豆 call this directly. For 3D set kind="3d" and omit dimensions, then use canvas_draw_3d with model.name for a centered, named assembly. For 2D omit kind. Set both 2D dimensions (1–300) or omit both for 50×50. The blank editor opens and connects automatically. While processing, poll canvas_result with scope="create" and the same requestId.',
+  canvas_model_3d: 'Preview a named, pinned 3D assembly from solids and top-down pixel patterns. Prefer this for solid figures or reliefs. Compose large forms first, then color details, cutouts and raised accents. Use multiple depths. Each adjoining XZ sheet needs solid 3×4 or 4×3 overlap with a clear pin path along Y. Avoid single-bead bridges. Budget 16,384 cells across form boxes and separately across panels. Use at most 62 colors. Returns iso PNG, palette mapping, numbered sheets and pin paths in local coordinates (add model.offset). Inspect front and top via canvas_render_3d with previewId, refine with a new requestId, then canvas_commit. Never auto-commits. Use canvas_draw_3d for custom interlocking faces, hollow shells or precise edits.',
+  canvas_create: 'For a new pattern in 幻彩拼豆 call this directly. For 3D set kind="3d" and omit dimensions, then use canvas_model_3d for solid figures or canvas_draw_3d for custom panels. For 2D omit kind. Set both 2D dimensions (1–300) or omit both for 50×50. The blank editor opens and connects automatically. While processing, poll canvas_result with scope="create" and the same requestId.',
   canvas_connect: 'For an open 3D scene use kind="3d". Default is 2D. Call for a request to work on the current open canvas, even when already connected. With no arguments, automatically use the most recently focused editor. If the user includes a copied canvas # followed by 12 lowercase hex digits, pass those digits as editorRef. Never guess a reference or retry a specific target without it. Poll canvas_inspect while connecting. Stop if the target is unavailable. Use canvas_create directly for new drawings.',
   canvas_inspect: 'Check the connected canvas, revision, limits and undo/redo IDs. For 3D inspect the bounds, bead and part counts, then use canvas_read_3d for objects, cells or checks. For 2D inspect dimensions and pixel layers (zero-based, bottom to top). If state is connecting, wait retryAfterMs and inspect again. Use revision as expectedRevision. Inspect again after a conflict.',
   canvas_palette: 'List bead codes and hex colors for the connected canvas. Use these codes when drawing. Pass nextCursor as cursor to read the next page.',
@@ -18,7 +23,7 @@ const descriptions: Record<ToolName, string> = {
   canvas_draw: 'Draw on the active pixel layer, or use newLayer=true to draw on a fresh layer in one undo step. Use apply directly unless the user requests a preview. For live drawing, apply successive coherent batches. Use preview to try a change or apply to record one undo step. For grid, use equal-length rows and single letters or digits as legend keys. A dot keeps a cell and an underscore erases it. Other operations use null to erase. Use a new requestId for each change and reuse it only for an identical retry.',
   canvas_read_3d: 'Read the connected 3D scene or previewId. objects returns temporary handles, parents and world-space bead hole axis per part. cells gives world coordinates, color codes and owner handles. Page with nextCursor. check flags parts needing separation, islands, weak points and single beads. Inspect mating edges and insertion paths separately.',
   canvas_render_3d: 'Render only the visible beads of the model or previewId. Use front, right and top PNGs to check holes facing each surface, and iso to review depth and assembly.',
-  canvas_draw_3d: 'For a new 3D model, always send model: {"name":"…"} with one panel per connected sheet. This centers the assembly on the 50×50 floor at Z=0, groups the parts and names each face. Set model.partNames in panel order for semantic names such as head or tail, with null for automatic names. For live batches draw in world coordinates, then send model with a single group op listing only the finished part ids in order. Use model.placement="world" to keep positions. Omit model for literal edits. Use palette codes and integer [x,y,z] in -127…127. Panels take origin, plane (xz front/back, yz sides, xy base/top), equal-width rows and a legend mapping symbols to codes. Rows follow positive axes, bottom-up on walls. Dot leaves a gap. Use complementary tabs and slots, avoid overlaps and check insertion. cells, line and box add by default, paint existing beads or erase without code. grid supports depth and _ to erase. Read objects to move, rotate by quarter turns, hollow, split, group or ungroup. Each apply is one undo. Review via preview and canvas_commit. Retry only identical inputs with the same requestId.',
+  canvas_draw_3d: 'For custom panels, send model: {"name":"…"} with one panel per connected sheet. This centers the assembly on the 50×50 floor at Z=0, groups the parts and names each face. Set model.partNames in panel order for semantic names such as head or tail, with null for automatic names. For live batches draw in world coordinates, then send model with a single group op listing only the finished part ids in order. Use model.placement="world" to keep positions. Omit model for literal edits. Use palette codes and integer [x,y,z] in -127…127. Panels take origin, plane (xz front/back, yz sides, xy base/top), equal-width rows and a legend mapping symbols to codes. Rows follow positive axes, bottom-up on walls. Dot leaves a gap. Use complementary tabs and slots, avoid overlaps and check insertion. cells, line and box add by default, paint existing beads or erase without code. grid supports depth and _ to erase. Read objects to move, rotate by quarter turns, hollow, split, group or ungroup. Each apply is one undo. Review via preview and canvas_commit. Retry only identical inputs with the same requestId.',
   canvas_commit: 'Apply a valid preview using its previewId and original revision. If the user asked to review it, wait for their approval. Generate a new preview if the canvas changed.',
   canvas_history: 'Undo or redo one step in the current editor history, including manual changes. Omit operationId for the latest step or provide the matching ID from canvas_inspect to guard against undoing a different edit.',
   canvas_result: 'Check a request with its original requestId. Supply scope="create" for a new canvas or canvasId for an edit. If the result is unknown, inspect the canvas before attempting another change.',
@@ -61,15 +66,15 @@ const failureMessages: Record<ReturnType<typeof publicFailure>['code'], string> 
 };
 
 function toolDefinition(name: ToolName): Tool {
-  const json = z.toJSONSchema(schemas[name], { target: 'draft-7', io: 'input' });
-  const readOnlyHint = !['canvas_connect', 'canvas_create', 'canvas_layer', 'canvas_draw', 'canvas_draw_3d', 'canvas_commit', 'canvas_history'].includes(name);
+  const json = z.toJSONSchema(toolsByName[name], { target: 'draft-7', io: 'input' });
+  const readOnlyHint = !['canvas_model_3d', 'canvas_connect', 'canvas_create', 'canvas_layer', 'canvas_draw', 'canvas_draw_3d', 'canvas_commit', 'canvas_history'].includes(name);
   return {
     name, description: descriptions[name],
     inputSchema: {
       type: 'object', additionalProperties: false, required: json.required ?? [],
       properties: z.record(z.string(), z.json()).parse(json.properties ?? {}),
     },
-    annotations: { readOnlyHint, destructiveHint: !readOnlyHint && name !== 'canvas_create' && name !== 'canvas_connect', openWorldHint: false },
+    annotations: { readOnlyHint, destructiveHint: !readOnlyHint && !['canvas_create', 'canvas_connect', 'canvas_model_3d'].includes(name), openWorldHint: false },
   };
 }
 
@@ -82,9 +87,12 @@ function failure(error: unknown, notice?: UpdateNotice) {
   const { code, field } = publicFailure(error);
   const next = code === 'VERSION_MISMATCH' ? 'update' : code === 'STALE_REVISION' ? 'inspect'
     : code === 'RESULT_UNKNOWN' ? 'check_result' : 'review';
-  const structuredContent = { code, field, next, ...updateFields(notice),
+  const structuredContent = {
+    code, field, next, ...updateFields(notice),
+    ...(error instanceof ModelError && { hint: error.hint, at: error.at }),
     message: code === 'VERSION_MISMATCH' && !notice?.latest ? '网页报告画布协议不兼容。' : failureMessages[code],
-    ...((code === 'RATE_LIMITED') ? { retryAfterMs: 1000 } : {}) };
+    ...((code === 'RATE_LIMITED') ? { retryAfterMs: 1000 } : {})
+  };
   return { isError: true, structuredContent, content: [{ type: 'text' as const, text: JSON.stringify(structuredContent) }] };
 }
 
@@ -98,17 +106,20 @@ type CheckUpdates = (name: ToolName) => Promise<UpdateNotice | undefined>;
 function createServer(bridge: Bridge, checkUpdates: CheckUpdates) {
   let blocked: UpdateNotice | undefined;
   const server = new Server({ name: 'magic-perler-canvas', version }, { capabilities: { tools: {} } });
-  const tools = (Object.keys(schemas) as ToolName[]).map(toolDefinition);
+  const tools = (Object.keys(toolsByName) as ToolName[]).map(toolDefinition);
   server.setRequestHandler('tools/list', () => ({ tools }));
   server.setRequestHandler('tools/call', async ({ params }, { mcpReq: { signal } }) => {
     let notice: UpdateNotice | undefined;
     try {
-      const call = parseTool(params.name, params.arguments ?? {});
+      const call = params.name === 'canvas_model_3d'
+        ? { name: 'canvas_model_3d' as const, args: parseDesign(params.arguments ?? {}) }
+        : parseTool(params.name, params.arguments ?? {});
       notice = blocked ?? await checkUpdates(call.name);
       if (notice?.status === 'required') throw new CanvasError('VERSION_MISMATCH');
-      const { png, ...data } = await bridge.call(call, signal);
+      const { png, ...data } = call.name === 'canvas_model_3d'
+        ? await previewModel(bridge, call.args, signal) : await bridge.call(call, signal);
       const structuredContent = { ...data, ...updateFields(notice) };
-      if (png && call.name !== 'canvas_render' && call.name !== 'canvas_render_3d') throw new CanvasError('SCOPE_DENIED');
+      if (png && !['canvas_render', 'canvas_render_3d', 'canvas_model_3d'].includes(call.name)) throw new CanvasError('SCOPE_DENIED');
       return {
         structuredContent, content: [
           { type: 'text' as const, text: JSON.stringify(structuredContent) },

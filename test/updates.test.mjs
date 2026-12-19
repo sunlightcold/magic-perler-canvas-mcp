@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { build } from 'esbuild';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { bin, sandbox } from './client.mjs';
@@ -104,7 +104,10 @@ test('one optional reminder per version, shared cache, concurrent requests and m
   assert.equal((await monitor.check(true)).latest, target);
   assert.equal(remote.urls.length, 6);
   const cache = join(site.home, 'update-status.json');
-  assert.equal(statSync(cache).mode & 0o077, 0);
+  const stats = lstatSync(cache);
+  assert.ok(stats.isFile());
+  // Win32 reports synthetic mode bits, not the access rules of the file's ACL.
+  if (process.platform !== 'win32') assert.equal(stats.mode & 0o077, 0);
   assert.doesNotMatch(readFileSync(cache, 'utf8'), /https:|\.zip|asset|sha256|secret|canvasId/);
 });
 
@@ -140,7 +143,7 @@ test('compatible update reaches the MCP client once without replacing the tool r
   t.after(site.remove);
   const host = await site.connect({ MAGIC_PERLER_MCP_OFFLINE: '0', NODE_OPTIONS: '--import=' + preload });
   t.after(host.close);
-  assert.equal((await host.client.listTools()).tools.length, 14);
+  assert.ok((await host.client.listTools()).tools.some(tool => tool.name === 'canvas_model_3d'));
   assert.equal(existsSync(join(site.home, 'update-status.json')), false);
   const result = await host.call('canvas_inspect');
   assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
@@ -164,6 +167,9 @@ test('incompatible updates block connecting and every write before launch or dis
   const mutation = { requestId: 'dry', expectedRevision: 1, canvasId: 'local' };
   for (const [name, args] of [
     ['canvas_inspect', {}], ['canvas_connect', {}], ['canvas_create', { requestId: 'dry' }],
+    ['canvas_model_3d', { ...mutation, name: 'sample', forms: [
+      { kind: 'box', origin: [0,0,0], size: [8,3,6], color: '#FF8833' },
+    ] }],
     ['canvas_commit', { ...mutation, previewId: 'trial' }],
     ['canvas_draw', { ...mutation, mode: 'apply', ops: [{ kind: 'cells', cells: [{ x: 0, y: 0, code: 'A1' }] }] }],
     ['canvas_draw_3d', { ...mutation, mode: 'apply', ops: [{ kind: 'cells', points: [[0, 0, 0]], code: 'A1' }] }],

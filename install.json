@@ -1,10 +1,10 @@
 {
   "name": "magic-perler-canvas-mcp",
-  "version": "0.1.0-preview.9",
-  "tag": "v0.1.0-preview.9",
+  "version": "0.1.0-preview.12",
+  "tag": "v0.1.0-preview.12",
   "transport": "stdio",
-  "asset": "magic-perler-canvas-mcp-0.1.0-preview.9.mjs",
-  "sha256": "93695be52af0122b0d70c7953d15726207409bd42c43675588381cc24b4d07c7",
+  "asset": "magic-perler-canvas-mcp-0.1.0-preview.12.mjs",
+  "sha256": "4dd8e958d262f5fd338fc91710d88930d24d4d5b26fab46e7ef4bd560776dc09",
   "node": ">=22.16",
   "command": "node",
   "args": [
@@ -31,6 +31,7 @@
     "canvas_read_3d",
     "canvas_render_3d",
     "canvas_draw_3d",
+    "canvas_model_3d",
     "canvas_commit",
     "canvas_history",
     "canvas_result"

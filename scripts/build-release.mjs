@@ -50,7 +50,7 @@ const manifest = JSON.stringify({
   canvasCompatibility: pkg.canvasCompatibility,
   serverName: 'perler_canvas', requiresUserPairing: false,
   tools: ['canvas_connect', 'canvas_create', 'canvas_inspect', 'canvas_palette', 'canvas_read', 'canvas_render',
-    'canvas_layer', 'canvas_draw', 'canvas_read_3d', 'canvas_render_3d', 'canvas_draw_3d', 'canvas_commit', 'canvas_history', 'canvas_result'],
+    'canvas_layer', 'canvas_draw', 'canvas_read_3d', 'canvas_render_3d', 'canvas_draw_3d', 'canvas_model_3d', 'canvas_commit', 'canvas_history', 'canvas_result'],
 }, null, 2) + '\n';
 const files = [
   [asset, script],
@@ -58,6 +58,7 @@ const files = [
   ['install.json', manifest],
   ['INSTALL.md', read('INSTALL.md')],
   ['INSTALL.en.md', read('INSTALL.en.md')],
+  ['red-bot.json', read('examples/red-bot.json')],
 ];
 mkdirSync(dir, { recursive: true });
 for (const [name, body] of files) writeFileSync(join(dir, name), body);

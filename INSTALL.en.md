@@ -20,6 +20,12 @@ A prompt copied from **Canvas assistant** includes a reference to that editor ta
 
 Prompts copied from a local 3D editor include `--origin-3d` and the local origin. Append both to `serve` for this session, keeping the exact hostname and port of the original tab. Omit them on the public site.
 
+## Verify automatic modeling
+
+Look for `canvas_model_3d` in the client tool list. If missing, upgrade and reload MCP. A local stdio client needs no Python, browser extension or separate skill.
+
+In a blank 3D scene, pass the `name` and `forms` from the bundled `red-bot.json` together with the current `canvasId`, `expectedRevision` and a new `requestId` to `canvas_model_3d`. Pass JSON values, never a path. Expect 3,836 beads, 14 sheets and 8 pins. Review before calling `canvas_commit` with a new request ID.
+
 ## Manual installation
 
 You’ll need Node.js 22.16+ and a client that supports local stdio MCP servers. Run `node -p "process.execPath"` to find the absolute path to Node.js.

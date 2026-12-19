@@ -20,6 +20,12 @@
 
 从本机 3D 编辑器复制的指令会带上 `--origin-3d` 和本机地址。将这两个参数追加到本次 `serve` 命令后，保持主机名和端口与原标签页一致。使用官网时省略这两个参数。
 
+## 验证自动建模
+
+在客户端的工具列表查找 `canvas_model_3d`。若缺失，请升级并重新加载 MCP。支持本地 stdio 的客户端可直接调用，无需 Python、浏览器插件或额外技能。
+
+可让 AI 在空白 3D 工程试画安装包里的 `red-bot.json`。把示例的 `name` 和 `forms` 与当前 `canvasId`、`expectedRevision`、新 `requestId` 一起传给 `canvas_model_3d`。工具只接收 JSON 参数，不能传文件路径。预期为 3,836 颗豆、14 张层板和 8 枚榫销。检查预览后用新请求编号调用 `canvas_commit`。
+
 ## 手动安装
 
 需要 Node.js 22.16+ 和支持本地 stdio MCP 的客户端。用 `node -p "process.execPath"` 查看 Node.js 的绝对路径。

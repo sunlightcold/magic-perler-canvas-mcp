@@ -9,7 +9,7 @@ test('MCP 2026-07-28 lists tools and inspects the connection over stdio', async 
   const { client, call, close } = await site.connect({}, undefined, { pin: '2026-07-28' });
   t.after(close);
   assert.equal(client.getProtocolEra(), 'modern');
-  assert.equal((await client.listTools()).tools.length, 14);
+  assert.ok((await client.listTools()).tools.some(tool => tool.name === 'canvas_model_3d'));
   assert.equal((await call('canvas_inspect')).structuredContent.code, 'NOT_CONNECTED');
 });
 
@@ -21,9 +21,14 @@ test('stdio lists only the canvas tools before connecting and rejects out-of-sco
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map(tool => tool.name).sort(), [
     'canvas_commit', 'canvas_connect', 'canvas_create', 'canvas_draw', 'canvas_draw_3d', 'canvas_history', 'canvas_inspect',
-    'canvas_layer', 'canvas_palette', 'canvas_read', 'canvas_read_3d', 'canvas_render', 'canvas_render_3d', 'canvas_result',
+    'canvas_layer', 'canvas_model_3d', 'canvas_palette', 'canvas_read', 'canvas_read_3d', 'canvas_render', 'canvas_render_3d', 'canvas_result',
   ]);
   const spatial = tools.find(tool => tool.name === 'canvas_draw_3d');
+  const model = tools.find(tool => tool.name === 'canvas_model_3d');
+  assert.match(model.description, /previewId/);
+  assert.ok(model.inputSchema.properties.forms);
+  assert.equal(model.inputSchema.properties.mode, undefined);
+  assert.equal(model.annotations.destructiveHint, false);
   assert.match(spatial.description, /model/);
   assert.deepEqual(spatial.inputSchema.properties.model.required, ['name']);
   assert.deepEqual(spatial.inputSchema.properties.model.properties.placement.enum, ['center', 'world']);
@@ -40,7 +45,7 @@ test('stdio lists only the canvas tools before connecting and rejects out-of-sco
   for (const tool of tools) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.equal(tool.inputSchema.additionalProperties, false);
-    assert.equal(tool.annotations.readOnlyHint, !['canvas_commit','canvas_connect','canvas_create','canvas_draw','canvas_draw_3d','canvas_history','canvas_layer'].includes(tool.name));
+    assert.equal(tool.annotations.readOnlyHint, !['canvas_commit','canvas_connect','canvas_create','canvas_draw','canvas_draw_3d','canvas_model_3d','canvas_history','canvas_layer'].includes(tool.name));
   }
   for (const [name, args, code, hint] of [
     ['canvas_connect', { url: 'https://example.invalid' }, 'INVALID_INPUT', /input schema/],

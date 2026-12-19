@@ -20,6 +20,7 @@
 | `canvas_draw` | `canvasId`, `expectedRevision`, `requestId`, `mode`, `ops` | `newLayer` | 默认在当前层绘制。设 `newLayer: true` 把建层和绘制合为一步。用 `apply` 直接绘制，用户要求预览时用 `preview` |
 | `canvas_read_3d` | `canvasId`, `expectedRevision`, `view` | `cursor`, `limit`, `previewId` | 分页读取 `objects`、`cells` 或 `check`，默认每页 256 项，最多 1,024 项 |
 | `canvas_render_3d` | `canvasId`, `expectedRevision`, `view` | `previewId` | 仅渲染模型，支持 `iso`、`front`、`right` 和 `top` 视图 |
+| `canvas_model_3d` | `canvasId`, `expectedRevision`, `requestId`, `name`, `forms` | `placement` | 自动配色、分层和开槽，返回试画编号、装配信息和等轴预览，确认后使用 canvas_commit |
 | `canvas_draw_3d` | `canvasId`, `expectedRevision`, `requestId`, `mode`, `ops` | `model` | 新模型自动居中、命名和分组。直接绘制用 `apply`，试画用 `preview` |
 | `canvas_commit` | `canvasId`, `expectedRevision`, `requestId`, `previewId` | 无 | 应用有效预览，返回 `applied` 和 `operationId`。无需重发绘制指令 |
 | `canvas_history` | `canvasId`, `expectedRevision`, `requestId`, `action` | `operationId` | `undo` 或 `redo` 操作当前图纸的历史记录。指定编号时仅在栈顶匹配时执行 |
@@ -37,6 +38,28 @@
 - **返回格式**　`structuredContent` 和文本块中的 JSON 内容相同。`canvas_render` 和 `canvas_render_3d` 另附一个 `image/png` 图片块。失败时检查 `isError`、`code` 和可选的 `field`。
 
 ## 直接绘制 3D 拼豆
+
+### 自动分层建模
+
+人物、摆件和浮雕优先试用 `canvas_model_3d`。接入 3D 编辑器后用 `canvas_inspect` 取得当前编号与修订号。示例中需替换这两个值。
+
+```json
+{
+  "canvasId":"current", "expectedRevision":1, "requestId":"trial1", "name":"星糖",
+  "forms":[
+    {"kind":"ellipsoid","origin":[0,0,0],"size":[13,7,11],"color":"#E86C31"},
+    {"kind":"pattern","origin":[4,0,4],"rows":["aabaa","abbba","aabaa"],"legend":{"a":"#E86C31","b":"#FFED80"}}
+  ]
+}
+```
+
+1. 先定形体，再加图案和凸起。按数组顺序覆盖本次设计的格子。`box`、`ellipsoid` 和竖直 `cylinder` 的 `origin` 是包围盒左前下角，`size` 为宽、深、高。X 向右，Y 向后，Z 向上。默认整体居中落地，`placement:"world"` 保留坐标。
+2. `pattern` 使用正面等宽像素行，**最上行写在前面**，`depth` 沿 Y 延伸，默认 1。点号跳过。颜色可选当前色号或 `#RRGGBB`，后者按 Oklab 距离匹配不透明豆。`erase` 仅挖去本次设计的格子。工具不读取图片文件，不删除已有作品。
+3. 每个 XZ 连通区域单独成片。相邻层预留至少 3×4 或 4×3 的实心重叠区，给双格榫销留出从正面或背面插入的通路。避免单格细桥。最多 64 个形体、62 个输入颜色、64 个零件。形体包围盒格数之和、拆件矩形格数之和各不超过 16,384。遇到几何错误按 `hint` 和设计坐标 `at` 修改，换新请求编号重试。
+4. 核对 `plan.counts`、`mergedColors`、`joints` 和 `singleAnchor`。编号从 1 开始。榫销位置加 `model.offset` 得到世界坐标。插入检查仅针对这件模型，和旧件一起装配时另查干涉。`centerInsideBase` 假设每颗豆等重，检查重心投影是否在最低层豆心的凸包内。实物仍要验证熨烫收缩和松紧。
+5. 用返回的 `previewId` 渲染正面和俯视图，检查轮廓和厚度。渲染器不可用时检查 `renderError`。满意后用原修订号、新请求编号和预览编号调用 `canvas_commit`。用户要求先看时等确认。一次撤销可移除整件。完整示例见[赤豆号](examples/red-bot.json)。
+
+### 自定义板件、空心外壳和已有作品编辑
 
 用 `canvas_create({"kind":"3d","requestId":"start-3d"})` 开空白工程，等到 `ready`。续画用 `canvas_connect({"kind":"3d"})`，指定标签页时加上 `editorRef`。省略 `kind` 默认进入 2D。切换后用 `canvas_inspect` 读取新画布的 `canvasId` 和 `revision`，从 `canvas_palette` 选色。
 

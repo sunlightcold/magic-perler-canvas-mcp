@@ -20,6 +20,7 @@ The tools work on the connected canvas, including unsaved edits in the web edito
 | `canvas_draw` | `canvasId`, `expectedRevision`, `requestId`, `mode`, `ops` | `newLayer` | Draw directly with `apply`, or use `preview` when requested. Set `newLayer: true` to create and draw in a single undo step |
 | `canvas_read_3d` | `canvasId`, `expectedRevision`, `view` | `cursor`, `limit`, `previewId` | Page through `objects`, `cells`, or `check`. Default 256 items, maximum 1,024 |
 | `canvas_render_3d` | `canvasId`, `expectedRevision`, `view` | `previewId` | Model-only PNG in `iso`, `front`, `right`, or `top` view |
+| `canvas_model_3d` | `canvasId`, `expectedRevision`, `requestId`, `name`, `forms` | `placement` | Match colors, slice solids and fit pins in a preview. Review before canvas_commit |
 | `canvas_draw_3d` | `canvasId`, `expectedRevision`, `requestId`, `mode`, `ops` | `model` | Center, name and group a model. Use `apply` to draw or `preview` to review the batch |
 | `canvas_commit` | `canvasId`, `expectedRevision`, `requestId`, `previewId` | None | Apply a valid preview without resending the operations. Returns `applied` and an `operationId` |
 | `canvas_history` | `canvasId`, `expectedRevision`, `requestId`, `action` | `operationId` | `undo` or `redo` the latest step in this editor. Supply an ID to require a matching step |
@@ -37,6 +38,28 @@ The tools work on the connected canvas, including unsaved edits in the web edito
 - **Responses.** Read `structuredContent` or the equivalent JSON in the text block. Both `canvas_render` and `canvas_render_3d` include an `image/png` block. Check `isError`, `code`, and the optional `field` on failure.
 
 ## Draw in 3D
+
+### Automatic layered models
+
+Try `canvas_model_3d` for figures, ornaments and reliefs. Connect to a 3D scene and substitute the ID and revision from `canvas_inspect`.
+
+```json
+{
+  "canvasId":"current", "expectedRevision":1, "requestId":"trial1", "name":"Star candy",
+  "forms":[
+    {"kind":"ellipsoid","origin":[0,0,0],"size":[13,7,11],"color":"#E86C31"},
+    {"kind":"pattern","origin":[4,0,4],"rows":["aabaa","abbba","aabaa"],"legend":{"a":"#E86C31","b":"#FFED80"}}
+  ]
+}
+```
+
+1. Compose solids, patterns and raised details in order. Later forms overwrite earlier ones. For `box`, `ellipsoid` and upright `cylinder`, specify the lower front left `origin` and `size` as width, depth and height. X goes right, Y back and Z up. Use `placement:"world"` to keep coordinates instead of centering on the floor.
+2. Write equal-width `pattern` rows **top first**. Optional `depth` extends along Y and defaults to 1. A dot skips a cell. Use current codes, `#RRGGBB` for the nearest opaque Oklab match or `erase` to carve the new design. The tool cannot read image files or erase existing objects.
+3. Each connected XZ region becomes one sheet. Overlap adjacent sheets by a solid 3×4 or 4×3 area with front or back access. Avoid single-cell bridges. Allow up to 64 forms, 62 input colors and 64 parts. The sum of form box volumes and the sum of panel areas must each fit 16,384 cells. Use `hint` and local `at` coordinates to revise invalid geometry and retry with a new request ID.
+4. Review `plan.counts`, `mergedColors`, `joints` and `singleAnchor`. Sheet numbering starts at 1. Add `model.offset` to pin origins. Check interference with other models separately. `centerInsideBase` assumes equal mass and tests the projected center against the convex hull of bottom bead centers. Verify physical fit and shrinkage separately.
+5. Render front and top with the returned `previewId`. Check `renderError` if rendering is unavailable. After review, call `canvas_commit` with the original revision, preview ID and a new request ID. Wait for approval if requested. One undo removes the assembly. See the [full robot example](examples/red-bot.json).
+
+### Custom panels, hollow shells and edits
 
 Use `canvas_create({"kind":"3d","requestId":"start-3d"})` for a blank scene and wait for `ready`. For an open scene use `canvas_connect({"kind":"3d"})`, adding `editorRef` if supplied. Omitting `kind` selects 2D. After switching, read the new `canvasId` and `revision` with `canvas_inspect` and pick colors from `canvas_palette`.
 
