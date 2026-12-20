@@ -7,7 +7,7 @@ export const spatialPoint = z.array(coordinate).length(3)
   .transform(([x, y, z]): [number, number, number] => [x, y, z]);
 export const spatialAxis = z.enum(['x', 'y', 'z']);
 export const spatialCode = z.string().regex(/^[A-Za-z0-9]{1,4}$/);
-export const spatialView = z.enum(['iso', 'front', 'top', 'right']);
+export const spatialView = z.enum(['iso', 'front', 'top', 'right', 'back']);
 export const spatialRef = z.string().regex(/^n[0-9a-f]{12}$/);
 
 const paint = z.strictObject({

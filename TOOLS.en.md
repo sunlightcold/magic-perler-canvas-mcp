@@ -18,9 +18,9 @@ The tools work on the connected canvas, including unsaved edits in the web edito
 | `canvas_render` | `canvasId`, `expectedRevision`, `view` | `rect`, `previewId` | View the canvas or a preview. Returns dimensions, bead count, and a transparent PNG at one pixel per cell, up to 1,024 pixels per side and 1 MiB compressed |
 | `canvas_layer` | `canvasId`, `expectedRevision`, `requestId`, `action` | `index`, `name` | Create, select, or edit a pixel layer. Returns the new revision and layer list |
 | `canvas_draw` | `canvasId`, `expectedRevision`, `requestId`, `mode`, `ops` | `newLayer` | Draw directly with `apply`, or use `preview` when requested. Set `newLayer: true` to create and draw in a single undo step |
-| `canvas_read_3d` | `canvasId`, `expectedRevision`, `view` | `cursor`, `limit`, `previewId` | Page through `objects`, `cells`, or `check`. Default 256 items, maximum 1,024 |
-| `canvas_render_3d` | `canvasId`, `expectedRevision`, `view` | `previewId` | Model-only PNG in `iso`, `front`, `right`, or `top` view |
-| `canvas_model_3d` | `canvasId`, `expectedRevision`, `requestId`, `name`, `forms` | `placement` | Match colors, slice solids and fit pins in a preview. Review before canvas_commit |
+| `canvas_read_3d` | `canvasId`, `expectedRevision`, `view` | `cursor`, `limit`, `previewId` | Page through `objects`, `cells`, `check` or `joints`. Default 256 items, maximum 1,024. For `boards` each call returns up to one board |
+| `canvas_render_3d` | `canvasId`, `expectedRevision`, `view` | `previewId` | Model-only PNG in `iso`, `front`, `right`, `back` or `top` view |
+| `canvas_model_3d` | `canvasId`, `expectedRevision`, `requestId`, `name`, `forms` | `placement`, `hollow` | Plan sections, pins and bead savings. Review the isometric view and three color maps before canvas_commit |
 | `canvas_draw_3d` | `canvasId`, `expectedRevision`, `requestId`, `mode`, `ops` | `model` | Center, name and group a model. Use `apply` to draw or `preview` to review the batch |
 | `canvas_commit` | `canvasId`, `expectedRevision`, `requestId`, `previewId` | None | Apply a valid preview without resending the operations. Returns `applied` and an `operationId` |
 | `canvas_history` | `canvasId`, `expectedRevision`, `requestId`, `action` | `operationId` | `undo` or `redo` the latest step in this editor. Supply an ID to require a matching step |
@@ -46,8 +46,9 @@ Try `canvas_model_3d` for figures, ornaments and reliefs. Connect to a 3D scene 
 ```json
 {
   "canvasId":"current", "expectedRevision":1, "requestId":"trial1", "name":"Star candy",
+  "hollow":true,
   "forms":[
-    {"kind":"ellipsoid","origin":[0,0,0],"size":[13,7,11],"color":"#E86C31"},
+    {"kind":"box","part":"Candy","round":true,"origin":[0,0,0],"size":[13,7,11],"color":"#E86C31"},
     {"kind":"pattern","origin":[4,0,4],"rows":["aabaa","abbba","aabaa"],"legend":{"a":"#E86C31","b":"#FFED80"}}
   ]
 }
@@ -55,9 +56,19 @@ Try `canvas_model_3d` for figures, ornaments and reliefs. Connect to a 3D scene 
 
 1. Compose solids, patterns and raised details in order. Later forms overwrite earlier ones. For `box`, `ellipsoid` and upright `cylinder`, specify the lower front left `origin` and `size` as width, depth and height. X goes right, Y back and Z up. Use `placement:"world"` to keep coordinates instead of centering on the floor.
 2. Write equal-width `pattern` rows **top first**. Optional `depth` extends along Y and defaults to 1. A dot skips a cell. Use current codes, `#RRGGBB` for the nearest opaque Oklab match or `erase` to carve the new design. The tool cannot read image files or erase existing objects.
-3. Each connected XZ region becomes one sheet. Overlap adjacent sheets by a solid 3×4 or 4×3 area with front or back access. Avoid single-cell bridges. Allow up to 64 forms, 62 input colors and 64 parts. The sum of form box volumes and the sum of panel areas must each fit 16,384 cells. Use `hint` and local `at` coordinates to revise invalid geometry and retry with a new request ID.
-4. Review `plan.counts`, `mergedColors`, `joints` and `singleAnchor`. Sheet numbering starts at 1. Add `model.offset` to pin origins. Check interference with other models separately. `centerInsideBase` assumes equal mass and tests the projected center against the convex hull of bottom bead centers. Verify physical fit and shrinkage separately.
-5. Render front and top with the returned `previewId`. Check `renderError` if rendering is unavailable. After review, call `canvas_commit` with the original revision, preview ID and a new request ID. Wait for approval if requested. One undo removes the assembly. See the [full robot example](examples/red-bot.json).
+3. Give each form a `part` name of up to 56 characters. Unlabeled paint keeps the section underneath. The helper splits connected XZ regions by section and tries to keep a shared support when needed. Overlap adjacent sheets by a solid 3×4 or 4×3 area with front or back access for a two-bead pin.
+4. Use `round:true` on a box for rounded edges or on a pattern to trim single-bead tips on solid shoulders. Paint fine details separately. Set `hollow:true` on the design to remove interior beads while keeping surfaces, slot rims and supports. Both options default to off.
+5. After reviewing the preview and the checks below, call `canvas_commit` with the original revision, `previewId` and a new request ID. Wait for approval if requested. One undo removes the assembly. See the [full robot example](examples/red-bot.json).
+
+| Preview `plan` | What to check |
+| --- | --- |
+| `material`, `beads`, `counts` | Subtract `removed` from `solid` for the final `beads` including pins. See `counts` by color code and `mergedColors` for lost contrast |
+| `sections`, `joints` | Sheet numbers per section, sheets per pin and insertion side `from`. Sheets and pins each start at 1. Add `model.offset` to pin origins for world coordinates |
+| `views` | Color maps show the new model from the front, right and back, left to right. Each view reports visible cells, color count, `pinBeads` and `exposedPins`. Use `canvas_render_3d` with the same `previewId` to check the scene and top view |
+| `singleAnchor`, `criticalPins` | Sheets held by one pin and pins whose removal separates the assembly. Widen overlaps to make space for a second pin |
+| `centerInsideBase` | Assumes equal mass and tests the projected center against the convex hull of bottom bead centers. Check other objects for interference and test fit and shrinkage with real beads |
+
+Allow up to 64 forms, 62 input colors and 64 parts including pins. The sum of form box volumes and the sum of panel areas must each fit 16,384 cells. Use `hint` and local `at` coordinates to revise geometry and retry with a new request ID. Check `renderError` if the isometric render is unavailable.
 
 ### Custom panels, hollow shells and edits
 
@@ -80,6 +91,23 @@ Choose the front of the design first. Use one `panel` per connected sheet to fus
 3. Check the holes in front, right and top views with `canvas_render_3d`. Use `canvas_read_3d` with `objects` to inspect part IDs and world-space hole axes, and `cells` to check seams. The `check` view flags unsplit bodies, islands, weak points and single beads. Verify assembly order and physical tolerances separately. Save in the editor.
 
 For free drawing, `cells`, `line` and `box` add beads in empty spaces by default. The default `axis` is `z`. Use `paint` to recolor existing beads or `erase` without a code to remove them. In a `grid`, `depth` extends along the remaining positive axis, `.` skips, and `_` erases. Object operations are `move`, `rotate` (quarter turns), `hollow`, `split`, `group` and `ungroup`. Splitting separates sheets. Design the joints yourself.
+
+### Boards and joints
+
+Set `model.partGroups` in part order, for example `["Left wing","Right wing","Left wing","Right wing",null]`. Repeated names form subassemblies. Singletons and null entries stay under the root. For layered models with multiple sections, set `part` on the forms to group their sheets and pins automatically. Use `parent` in `objects` to follow the hierarchy.
+
+Read either view at the current revision. Add `previewId` to inspect a proposed edit. Pass `nextCursor` back as `cursor` until it is `null`.
+
+| Read view | Result |
+| --- | --- |
+| `joints` | Each pair has temporary IDs `a` and `b` and a shared face count `faces`. The `kind` is `parallel` for face contact, `edge` for coplanar edges, `cross` for perpendicular panels or `contact` for a pair involving a free body |
+| `boards` | `total` counts boards. Each `items` array holds at most one board with a one-based `number`, grid `side`, `beads` and per-color `counts`. Each entry in `parts` has `id`, `parent`, `label`, `beads`, top-left `x,y`, `width,height` and starting label column `labelX`. Coordinates are zero-based |
+
+For perpendicular panels, `slots` counts continuous tabs between two slot walls that extend beyond at least one face. The subset `through` extends beyond both faces. Check insertion paths, retention and physical fit separately.
+
+Resolve any `split:true` in `check` first. Free bodies and disconnected panels give `INVALID_GEOMETRY` when packing. The assistant sees visible parts only. The editor exports visible build parts by default. **Include hidden parts** applies only to the local export.
+
+The default grid is 104 × 104. The layout places all copies, favors fewer boards and keeps components together when possible. It leaves at least one empty cell between pieces, including diagonals. Bounds may overlap in empty areas. Each part keeps its orientation. An oversized piece gets its own larger board. Packing leaves the model untouched. Choose **Export patterns** and select a piece to see its detailed pattern. Long color and component lists continue on extra pages in the file.
 
 ## Draw a lighthouse
 

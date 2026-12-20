@@ -55,7 +55,31 @@ const node = z.strictObject({
   id: spatialRef, parent: spatialRef.nullable(), type: z.enum(['group', 'body', 'part']),
   locked: z.boolean(), axis: spatialAxis.nullable(), count,
 });
+const positive = z.int().positive();
+const board = z.strictObject({
+  number: positive, side: positive.min(104).max(255), beads: positive,
+  parts: z.array(z.strictObject({
+    id: spatialRef, parent: spatialRef.nullable(), label: z.string().regex(/^P\d{2,4}(-\d{2,4})?$/),
+    x: count, y: count, labelX: count,
+    width: positive, height: positive, beads: positive,
+  })).min(1).max(1024),
+  counts: z.array(z.strictObject({ code: spatialCode, count: positive })).min(1).max(4096),
+}).refine(({ parts, counts, side, beads }) =>
+  (side === 104 || (parts.length === 1 && Math.max(parts[0].width, parts[0].height) === side)) &&
+  beads <= side * side &&
+  parts.every(p => p.x + p.width <= side && p.y + p.height <= side && p.beads <= p.width * p.height &&
+    p.labelX >= p.x && p.labelX < p.x + p.width && p.parent !== p.id) &&
+  new Set(parts.map(p => p.id)).size === parts.length &&
+  new Set(parts.map(p => p.label)).size === parts.length &&
+  new Set(counts.map(c => c.code)).size === counts.length &&
+  parts.reduce((n, p) => n + p.beads, 0) === beads && counts.reduce((n, c) => n + c.count, 0) === beads);
+const joint = z.strictObject({
+  a: spatialRef, b: spatialRef, kind: z.enum(['parallel', 'cross', 'edge', 'contact']),
+  faces: positive, slots: count, through: count,
+}).refine(j => j.a !== j.b && j.through <= j.slots && j.slots <= j.faces && (j.kind === 'cross' || j.slots === 0));
 const sceneRead = z.discriminatedUnion('view', [
+  page.extend({ view: z.literal('boards'), items: z.array(board).max(1) }),
+  page.extend({ view: z.literal('joints'), items: z.array(joint).max(1024) }),
   page.extend({ view: z.literal('objects'), items: z.array(node).max(1024) }),
   page.extend({ view: z.literal('cells'), items: z.array(z.strictObject({
     point: spatialPoint, code: spatialCode, id: spatialRef,
@@ -123,8 +147,13 @@ export function checkedReply(request: ToolCall, value: unknown, canvasId: string
   if ('view' in data) {
     ensure((request.name === 'canvas_read_3d' || request.name === 'canvas_render_3d') &&
       data.view === request.args.view, 'SCOPE_DENIED');
-    if ('items' in data) ensure(request.name === 'canvas_read_3d' &&
-      data.items.length <= (request.args.limit ?? 256), 'SCOPE_DENIED');
+    if ('items' in data) {
+      ensure(request.name === 'canvas_read_3d' && data.revision === request.args.expectedRevision, 'SCOPE_DENIED');
+      const { cursor = 0, limit = 256 } = request.args;
+      const end = Math.min(data.total, cursor + (data.view === 'boards' ? 1 : limit));
+      ensure(data.items.length === end - cursor && data.nextCursor === (end < data.total ? end : null), 'SCOPE_DENIED');
+      if (data.view === 'boards' && data.items.length) ensure(data.items[0].number === end, 'SCOPE_DENIED');
+    }
   }
   if ('rows' in data) {
     ensure(request.name === 'canvas_read', 'SCOPE_DENIED');

@@ -5,14 +5,20 @@ import { spatialPoint } from '../protocol/spatial.ts';
 const color = z.string().regex(/^(?:[A-Za-z0-9]{1,4}|#[0-9a-fA-F]{6}|erase)$/)
   .describe('Current palette code, #RRGGBB for nearest opaque bead, or erase to cut a hole.');
 const size = z.int().min(1).max(128);
+const part = modelLabel.max(56).optional().describe('Section name, e.g. left wing. Touching names split on each XZ layer. Omit for paint to keep the section underneath.');
 const origin = spatialPoint.describe('Lower left front corner [x,y,z]. X right, Y into the model, Z up.');
 const solid = z.strictObject({
-  kind: z.enum(['box', 'ellipsoid', 'cylinder']),
+  kind: z.enum(['ellipsoid', 'cylinder']),
   origin, size: z.array(size).length(3).describe('Width, depth, height in beads. Cylinders stand along Z.'),
-  color,
+  color, part,
+});
+const box = solid.extend({
+  kind: z.literal('box'),
+  round: z.boolean().optional().describe('Round the outline and depth edges to fit this box. Paint detail afterwards.'),
 });
 const pattern = z.strictObject({
-  kind: z.literal('pattern'), origin,
+  kind: z.literal('pattern'), origin, part,
+  round: z.boolean().optional().describe('Trim single-bead tips on a solid shoulder in this pattern. Leave off for fine paint.'),
   rows: z.array(z.string().regex(/^[A-Za-z0-9.]{1,128}$/)).min(1).max(128)
     .describe('Equal width, TOP row first. Dot leaves the previous form untouched.'),
   legend: z.record(z.string().regex(/^[A-Za-z0-9]$/), color),
@@ -21,13 +27,14 @@ const pattern = z.strictObject({
 export const modelSchema = z.strictObject({
   canvasId: identifier, expectedRevision: z.int().nonnegative(), requestId: identifier,
   name: modelLabel, placement: z.enum(['center', 'world']).optional(),
-  forms: z.array(z.union([solid, pattern])).min(1).max(LIMITS.maxOps)
+  hollow: z.boolean().optional().describe('Save beads inside the model while keeping the surfaces, supports and pin rims.'),
+  forms: z.array(z.union([box, solid, pattern])).min(1).max(LIMITS.maxOps)
     .describe('In order, later beads replace earlier ones. For example [{"kind":"ellipsoid","origin":[0,0,0],"size":[13,7,11],"color":"#E86C31"}].'),
 });
 export type Design = z.infer<typeof modelSchema>;
 export type Palette = { code: string; hex: string }[];
 export type Point = [number, number, number];
-export type Bead = { x: number; y: number; z: number; code: string };
+export type Bead = { x: number; y: number; z: number; code: string; ink: string; part?: string };
 
 export class ModelError extends CanvasError {
   constructor(readonly hint: string, readonly at?: Point, code = 'INVALID_GEOMETRY') {
@@ -74,9 +81,31 @@ function matcher(palette: Palette) {
   return match;
 }
 
+// Squared distance to the inset box, sampled at bead centers. Thin reliefs
+// keep their depth and round only in the plane facing the viewer.
+function cornerDistance(i: number, width: number, radius: number) {
+  return Math.max(0, radius - 0.5 - Math.min(i, width - 1 - i)) ** 2;
+}
+
+const neighbors = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+function isTip({ rows, legend }: z.infer<typeof pattern>, x: number, y: number) {
+  function filled(i: number, j: number) {
+    const key = rows[j]?.[i];
+    return key && key !== '.' && legend[key] !== 'erase';
+  }
+  const touching = neighbors.filter(([dx, dy]) => filled(x + dx, y + dy));
+  if (touching.length !== 1) return false;
+  // Only trim a leaf attached to a 2×2 patch. A line or bridge is deliberate
+  // geometry and must still pass the usual structural checks.
+  const [dx, dy] = touching[0];
+  const u = x + dx, v = y + dy;
+  return filled(u + dx, v + dy) && [-1, 1].some(s =>
+    filled(u + s * dy, v + s * dx) && filled(u + dx + s * dy, v + dy + s * dx));
+}
+
 export function voxelize(design: Design, palette: Palette) {
   const match = matcher(palette);
-  const volume = new Map<string, Bead & { ink: string }>();
+  const volume = new Map<string, Bead>();
   let budget = LIMITS.maxCells as number;
   for (const form of design.forms) {
     const [x0, y0, z0] = form.origin;
@@ -87,6 +116,8 @@ export function voxelize(design: Design, palette: Palette) {
     budget -= w * d * h;
     ensure(budget >= 0, 'LIMIT_EXCEEDED');
     ensure(x0 + w <= 128 && y0 + d <= 128 && z0 + h <= 128, 'OUT_OF_BOUNDS');
+    const radius = form.kind === 'box' && form.round ? Math.floor(Math.min(w, h) / 3) : 0;
+    const depthRadius = Math.min(radius, Math.floor(d / 2));
     for (let k = 0; k < h; k++) for (let j = 0; j < d; j++) for (let i = 0; i < w; i++) {
       let value: string;
       if (form.kind === 'pattern') {
@@ -95,8 +126,12 @@ export function voxelize(design: Design, palette: Palette) {
         if (!Object.hasOwn(form.legend, symbol))
           throw new ModelError('Add the missing pattern symbol to legend.', [x0 + i, y0 + j, z0 + k], 'INVALID_INPUT');
         value = form.legend[symbol];
+        if (form.round && value !== 'erase' && isTip(form, i, h - 1 - k)) continue;
       } else {
-        if (form.kind !== 'box') {
+        if (form.kind === 'box') {
+          if (radius && cornerDistance(i, w, radius) + cornerDistance(k, h, radius) +
+            cornerDistance(j, d, depthRadius) > radius ** 2) continue;
+        } else {
           const r = ((2 * i + 1 - w) / w) ** 2 + ((2 * j + 1 - d) / d) ** 2;
           if (r + (form.kind === 'ellipsoid' ? ((2 * k + 1 - h) / h) ** 2 : 0) > 1 + 1e-12) continue;
         }
@@ -107,13 +142,11 @@ export function voxelize(design: Design, palette: Palette) {
       if (value === 'erase') volume.delete(key);
       else {
         const ink = value.startsWith('#') ? value.toUpperCase() : value;
-        volume.set(key, { x, y, z, code: match(ink), ink });
+        volume.set(key, { x, y, z, code: match(ink), ink, part: form.part ?? volume.get(key)?.part });
       }
     }
   }
   if (!volume.size) throw new ModelError('No beads remain. Add a solid or reduce the cutouts.');
   const beads = [...volume.values()].sort((a, b) => a.y - b.y || a.z - b.z || a.x - b.x);
-  // Overpainted and carved-away cells cannot cause lost contrast in the final design.
-  const colors = new Map(beads.map(({ ink, code }) => [ink, code]));
-  return { beads, colors: Object.fromEntries(colors) };
+  return { beads };
 }

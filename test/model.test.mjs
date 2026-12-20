@@ -70,7 +70,9 @@ test('both guides contain a working starter design', () => {
   for (const guide of ['TOOLS.md', 'TOOLS.en.md']) {
     const examples = [...readFileSync(guide, 'utf8').matchAll(/```json\n([\s\S]*?)\n```/g)].map(m => JSON.parse(m[1]));
     const example = modelSchema.parse(examples.find(item => item.forms));
-    verify(example.forms);
+    const { plan } = compileModel(example, palette);
+    assert.ok(plan.material.removed > 0);
+    assert.equal(plan.beads + plan.material.removed, verify(example.forms).plan.beads);
   }
 });
 
@@ -164,4 +166,218 @@ test('only an unavailable renderer can degrade to a checked preview without a PN
   await assert.rejects(preview('CANCELLED'), { code: 'CANCELLED' });
   await assert.rejects(preview('INTERNAL_ERROR', [{ id: 'new' }]), { code: 'INVALID_GEOMETRY' });
   await assert.rejects(preview('INTERNAL_ERROR', [], 'cycle'), { code: 'LIMIT_EXCEEDED' });
+});
+
+test('adjacent sections stay separate on a shared support and painted details inherit their section', () => {
+  const { model, plan } = verify([
+    { ...solid([8, 1, 7]), part: '左翼' },
+    { ...solid([8, 1, 7], [8, 0, 0]), part: '右翼' },
+    { ...solid([16, 2, 7], [0, 1, 0]), part: '机身' },
+    pattern(['bb', 'bb'], [2, 0, 3]),
+  ]);
+  assert.equal(plan.sheets, 4);
+  assert.deepEqual(model.partNames.slice(0, 4), ['左翼 1', '右翼 1', '机身 1', '机身 2']);
+  assert.deepEqual(plan.sections, [
+    { name: '左翼', sheets: [1] }, { name: '右翼', sheets: [2] }, { name: '机身', sheets: [3, 4] }
+  ]);
+  assert.deepEqual(model.partGroups, ['左翼', '右翼', '机身', '机身', ...plan.joints.map(() => '榫销')]);
+  assert.ok(plan.joints.some(pin => pin.sheets.includes(1) && pin.sheets.includes(3)));
+  assert.ok(plan.joints.some(pin => pin.sheets.includes(2) && pin.sheets.includes(3)));
+});
+
+test('a section named after a connector keeps its own labels and subgroup', () => {
+  const { model, plan } = verify([
+    { ...solid([8, 2, 8]), part: '榫销' },
+    { ...solid([8, 2, 8], [10, 0, 0]), part: '装配榫销' },
+    { ...solid([18, 2, 8], [0, 2, 0]), part: '榫销 2' }
+  ]);
+  assert.equal(new Set(model.partNames).size, model.partNames.length);
+  assert.equal(new Set(model.partGroups).size, 4);
+  assert.ok(plan.joints.length > 1);
+});
+
+test('a custom section name does not absorb unnamed sheets or a shared support', () => {
+  for (const part of ['连接板', '层板']) {
+    const { plan } = verify([
+      { ...solid([16, 5, 8]), part },
+      solid([12, 5, 10], [2, 0, 8]),
+    ]);
+    assert.equal(plan.sections.length, 3);
+    assert.equal(plan.sections.find(s => s.name === part).sheets.length, 4);
+    assert.deepEqual(plan.sections.map(s => s.sheets.length).sort(), [1, 4, 4]);
+  }
+});
+
+test('automatic fillets trim the corners of broad boxes and keep later surface art sharp', () => {
+  const box = { ...solid([12, 6, 10]), round: true };
+  const { plan, ops } = verify([box, pattern(['bbbb', 'bbbb'], [4, 0, 4])]);
+  assert.deepEqual(plan.size, [12, 6, 10]);
+  assert.equal(plan.counts.A3, 8);
+  assert.ok(plan.beads < 720);
+  assert.ok(ops[0].rows[0].startsWith('.'));
+  assert.ok(ops[0].rows.at(-1).endsWith('.'));
+  assert.deepEqual(plan.singleAnchor, []);
+  assert.equal(verify([solid([12, 6, 10])]).plan.beads, 720);
+});
+
+test('pin positions prefer uninterrupted color over a contrasting face detail', () => {
+  const design = [solid([14, 5, 10]), pattern(['bbbbbbbbbbbbbb', 'bbbbbbbbbbbbbb'], [0, 0, 1])];
+  const { plan } = verify(design);
+  assert.deepEqual(plan.singleAnchor, []);
+  assert.equal(plan.joints.length, 2);
+  for (const pin of plan.joints) {
+    assert.ok(pin.origin[2] >= 4);
+    assert.equal(pin.from, 'back');
+  }
+});
+
+test('hollowing cuts only the core and preserves the surface, pin seats and base support', () => {
+  const design = modelSchema.parse({ ...base, forms: [solid([16, 9, 14])], hollow: true });
+  const { plan, ops } = compileModel(design, palette);
+  assert.equal(plan.material.solid, 2016);
+  assert.equal(plan.material.removed, 2016 - plan.beads);
+  assert.ok(plan.material.removed > 800);
+  assert.equal(plan.counts.A2, plan.beads);
+  assert.equal(plan.centerInsideBase, true);
+  assert.deepEqual(plan.singleAnchor, []);
+  const sheets = ops.slice(0, 9);
+  for (const [y, { rows }] of sheets.entries()) {
+    const pins = plan.joints.flatMap(({ origin: [x, , z], plane }) =>
+      [[x, z], [x + Number(plane === 'xy'), z + Number(plane === 'yz')]]);
+    const isPin = (x, z) => pins.some(([i, j]) => i === x && j === z);
+    for (let z = 0; z < 14; z++) for (let x = 0; x < 16; x++) {
+      const rim = pins.some(([i, j]) => Math.abs(i - x) <= 1 && Math.abs(j - z) <= 1);
+      if (rim || x === 0 || x === 15 || y === 0 || y === 8 || z === 0 || z === 13)
+        assert.equal(rows[z][x] === '.', isPin(x, z));
+    }
+  }
+  const thin = compileModel({ ...design, forms: [solid([12, 2, 10])] }, palette);
+  assert.equal(thin.plan.material.removed, 0);
+  assert.equal(thin.plan.beads, 240);
+});
+
+test('front, right and mirrored back assess only the nearest beads and flag visible pin ends', () => {
+  const forms = [solid([10, 4, 8]), pattern(['bb', 'bb'], [2, 0, 4])];
+  const { plan } = verify(forms);
+  const { front, right, back } = plan.views;
+  assert.equal(front.visible, 80);
+  assert.equal(right.visible, 32);
+  assert.equal(back.visible, 80);
+  assert.equal(front.colors, 2);
+  assert.equal(right.colors, 1);
+  assert.equal(back.colors, 1);
+  assert.equal(front.pinBeads, 4);
+  assert.equal(right.pinBeads, 0);
+  assert.equal(back.pinBeads, 4);
+  assert.deepEqual(front.exposedPins, [1, 2]);
+});
+
+test('a compact rounded foot receives a second seat when two separated slots fit', () => {
+  const { plan } = verify([{ ...solid([7, 4, 8]), round: true }]);
+  assert.equal(plan.joints.length, 2);
+  assert.deepEqual(plan.singleAnchor, []);
+});
+
+test('a joint between two independently anchored sections also gets redundancy when space permits', () => {
+  function link(height) {
+    return verify([solid([9, 2, height]), solid([17, 1, height], [0, 2, 0]),
+      solid([17, 1, height], [10, 3, 0]), solid([9, 2, height], [18, 4, 0])]).plan;
+  }
+  const wide = link(10);
+  const bridges = wide.joints.filter(pin => pin.sheets.includes(3) && pin.sheets.includes(4));
+  assert.equal(bridges.length, 2);
+  assert.deepEqual(wide.criticalPins, []);
+  const narrow = verify([solid([3, 2, 4])]).plan;
+  assert.deepEqual(narrow.criticalPins, [1]);
+});
+
+test('a decorative border does not lure the first pin into the only space for a pair', () => {
+  const { plan } = verify([{ ...solid([7, 4, 8]), round: true },
+    pattern(['.aaa.', 'aaaaa', 'aaaaa', 'aaaaa', 'aaaaa', '.aaa.'], [1, 0, 1])]);
+  assert.deepEqual(plan.criticalPins, []);
+  assert.equal(plan.joints.length, 2);
+});
+
+test('shared front layers cover redundant rear pin ends without weakening the assembly', () => {
+  const { plan } = verify([solid([21, 2, 10]), solid([10, 4, 10], [0, 2, 0]),
+    solid([10, 4, 10], [11, 2, 0])]);
+  assert.equal(plan.joints.length, 4);
+  assert.deepEqual(plan.criticalPins, []);
+  assert.deepEqual(plan.singleAnchor, []);
+  assert.equal(plan.views.front.pinBeads, 4);
+  assert.equal(plan.views.back.pinBeads, 8);
+  assert.equal(plan.joints.filter(pin => pin.origin[1] === 1 && pin.from === 'back').length, 2);
+});
+
+test('a curved shell keeps ribs to its internal pin collars instead of filling the whole layer', () => {
+  const forms = [solid([23, 12, 23], [0, 0, 0], 'A2', 'ellipsoid')];
+  const full = compileModel({ ...base, forms }, palette);
+  const light = compileModel({ ...base, forms, hollow: true }, palette);
+  assert.ok(light.plan.material.removed > 1100);
+  assert.deepEqual(light.plan.joints, full.plan.joints);
+  assert.deepEqual(light.viewsPng, full.viewsPng);
+  assert.equal(light.plan.centerInsideBase, true);
+  assert.deepEqual(light.plan.criticalPins, []);
+});
+
+test('pattern rounding shaves unsupported tips but preserves intentional cuts and narrow bridges for review', () => {
+  const rows = ['....b....', 'aaaaaaaaa', 'aaaaaaaaa', 'aaaaaaaaa', 'aaaaaaaaa', 'aaaaaaaaa'];
+  assert.throws(() => compileModel({ ...base, forms: [pattern(rows, [0, 0, 0], 3)] }, palette), { code: 'INVALID_GEOMETRY' });
+  const rounded = { ...pattern(rows, [0, 0, 0], 3), round: true };
+  const { plan } = verify([rounded]);
+  assert.deepEqual(plan.size, [9, 3, 5]);
+  assert.equal(plan.beads, 135);
+  const bridge = ['aaa.aaa', 'aaabaaa', 'aaa.aaa'];
+  assert.throws(() => compileModel({ ...base, forms: [{ ...pattern(bridge, [0, 0, 0], 2), round: true }] }, palette),
+    { code: 'INVALID_GEOMETRY' });
+  const cut = { ...pattern(['.h.', 'hhh', 'hhh'], [1, 0, 1]), round: true };
+  const { beads } = voxelize({ ...base, forms: [solid([10, 3, 8]), cut] }, palette);
+  assert.equal(beads.length, 233);
+});
+
+test('touching sections that would fall apart share an interior support chosen from their geometry', () => {
+  const { model, plan, ops } = verify([
+    { ...solid([16, 5, 8]), part: '灯座' },
+    { ...solid([12, 5, 10], [2, 0, 8]), part: '灯罩' }
+  ]);
+  assert.equal(plan.sheets, 9);
+  assert.deepEqual(plan.criticalPins, []);
+  assert.deepEqual(plan.singleAnchor, []);
+  assert.equal(model.partNames.filter(name => name.startsWith('灯座 ')).length, 4);
+  assert.equal(model.partNames.filter(name => name.startsWith('灯罩 ')).length, 4);
+  const support = model.partNames.indexOf('连接板 1') + 1;
+  assert.equal(ops[support - 1].origin[1], 2);
+  assert.equal(plan.joints.filter(j => j.sheets.includes(support)).length, 4);
+});
+
+test('three adjoining named sections share one sound center layer with no duplicate panels', () => {
+  const { plan, model } = verify([
+    { ...solid([8, 3, 10]), part: '左' },
+    { ...solid([8, 3, 10], [8, 0, 0]), part: '右' },
+    { ...solid([16, 3, 8], [0, 0, 10]), part: '上' },
+  ]);
+  assert.equal(plan.sheets, 7);
+  assert.equal(model.partNames.filter(name => name.startsWith('连接板')).length, 1);
+  assert.deepEqual(plan.criticalPins, []);
+});
+
+test('the editor lists each named section together and pin references point to the actual panels', () => {
+  const { model, plan, ops } = verify([
+    { ...solid([8, 2, 8]), part: '左耳' },
+    { ...solid([8, 2, 8], [10, 0, 0]), part: '右耳' },
+    { ...solid([18, 2, 8], [0, 2, 0]), part: '头部' }
+  ]);
+  assert.deepEqual(model.partNames.slice(0, 6), ['左耳 1', '左耳 2', '右耳 1', '右耳 2', '头部 1', '头部 2']);
+  for (const pin of plan.joints) for (const [k, id] of pin.sheets.entries()) {
+    const { rows, origin } = ops[id - 1];
+    assert.equal(origin[1], pin.origin[1] + k);
+    assert.equal(rows[pin.origin[2] - origin[2]][pin.origin[0] - origin[0]], '.');
+  }
+});
+
+test('colors removed with the hidden core no longer produce a lost contrast warning', () => {
+  const forms = [solid([16, 9, 14], [0, 0, 0], 'X2'), solid([2, 2, 2], [8, 3, 7], '#ffffff')];
+  const { plan } = compileModel({ ...base, forms, hollow: true }, palette);
+  assert.deepEqual(plan.colors, { X2: 'X2' });
+  assert.deepEqual(plan.mergedColors, []);
 });

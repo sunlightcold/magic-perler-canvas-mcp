@@ -18,9 +18,9 @@
 | `canvas_render` | `canvasId`, `expectedRevision`, `view` | `rect`, `previewId` | 查看画布或指定预览，返回尺寸、拼豆总量和透明 PNG。每格对应一个像素，每边最多 1,024 像素，压缩后最多 1 MiB |
 | `canvas_layer` | `canvasId`, `expectedRevision`, `requestId`, `action` | `index`, `name` | 创建、选择或编辑像素图层，返回修订号和最新图层列表 |
 | `canvas_draw` | `canvasId`, `expectedRevision`, `requestId`, `mode`, `ops` | `newLayer` | 默认在当前层绘制。设 `newLayer: true` 把建层和绘制合为一步。用 `apply` 直接绘制，用户要求预览时用 `preview` |
-| `canvas_read_3d` | `canvasId`, `expectedRevision`, `view` | `cursor`, `limit`, `previewId` | 分页读取 `objects`、`cells` 或 `check`，默认每页 256 项，最多 1,024 项 |
-| `canvas_render_3d` | `canvasId`, `expectedRevision`, `view` | `previewId` | 仅渲染模型，支持 `iso`、`front`、`right` 和 `top` 视图 |
-| `canvas_model_3d` | `canvasId`, `expectedRevision`, `requestId`, `name`, `forms` | `placement` | 自动配色、分层和开槽，返回试画编号、装配信息和等轴预览，确认后使用 canvas_commit |
+| `canvas_read_3d` | `canvasId`, `expectedRevision`, `view` | `cursor`, `limit`, `previewId` | 分页读取 `objects`、`cells`、`check`、`joints`，默认 256 项，最多 1,024 项。`boards` 每次返回一张图纸 |
+| `canvas_render_3d` | `canvasId`, `expectedRevision`, `view` | `previewId` | 模型 PNG，支持 `iso`、`front`、`right`、`back` 和 `top` 视图 |
+| `canvas_model_3d` | `canvasId`, `expectedRevision`, `requestId`, `name`, `forms` | `placement`, `hollow` | 分件、布销和减料，返回装配方案、等轴图及正侧背色彩图，确认后使用 canvas_commit |
 | `canvas_draw_3d` | `canvasId`, `expectedRevision`, `requestId`, `mode`, `ops` | `model` | 新模型自动居中、命名和分组。直接绘制用 `apply`，试画用 `preview` |
 | `canvas_commit` | `canvasId`, `expectedRevision`, `requestId`, `previewId` | 无 | 应用有效预览，返回 `applied` 和 `operationId`。无需重发绘制指令 |
 | `canvas_history` | `canvasId`, `expectedRevision`, `requestId`, `action` | `operationId` | `undo` 或 `redo` 操作当前图纸的历史记录。指定编号时仅在栈顶匹配时执行 |
@@ -46,8 +46,9 @@
 ```json
 {
   "canvasId":"current", "expectedRevision":1, "requestId":"trial1", "name":"星糖",
+  "hollow":true,
   "forms":[
-    {"kind":"ellipsoid","origin":[0,0,0],"size":[13,7,11],"color":"#E86C31"},
+    {"kind":"box","part":"糖果","round":true,"origin":[0,0,0],"size":[13,7,11],"color":"#E86C31"},
     {"kind":"pattern","origin":[4,0,4],"rows":["aabaa","abbba","aabaa"],"legend":{"a":"#E86C31","b":"#FFED80"}}
   ]
 }
@@ -55,9 +56,19 @@
 
 1. 先定形体，再加图案和凸起。按数组顺序覆盖本次设计的格子。`box`、`ellipsoid` 和竖直 `cylinder` 的 `origin` 是包围盒左前下角，`size` 为宽、深、高。X 向右，Y 向后，Z 向上。默认整体居中落地，`placement:"world"` 保留坐标。
 2. `pattern` 使用正面等宽像素行，**最上行写在前面**，`depth` 沿 Y 延伸，默认 1。点号跳过。颜色可选当前色号或 `#RRGGBB`，后者按 Oklab 距离匹配不透明豆。`erase` 仅挖去本次设计的格子。工具不读取图片文件，不删除已有作品。
-3. 每个 XZ 连通区域单独成片。相邻层预留至少 3×4 或 4×3 的实心重叠区，给双格榫销留出从正面或背面插入的通路。避免单格细桥。最多 64 个形体、62 个输入颜色、64 个零件。形体包围盒格数之和、拆件矩形格数之和各不超过 16,384。遇到几何错误按 `hint` 和设计坐标 `at` 修改，换新请求编号重试。
-4. 核对 `plan.counts`、`mergedColors`、`joints` 和 `singleAnchor`。编号从 1 开始。榫销位置加 `model.offset` 得到世界坐标。插入检查仅针对这件模型，和旧件一起装配时另查干涉。`centerInsideBase` 假设每颗豆等重，检查重心投影是否在最低层豆心的凸包内。实物仍要验证熨烫收缩和松紧。
-5. 用返回的 `previewId` 渲染正面和俯视图，检查轮廓和厚度。渲染器不可用时检查 `renderError`。满意后用原修订号、新请求编号和预览编号调用 `canvas_commit`。用户要求先看时等确认。一次撤销可移除整件。完整示例见[赤豆号](examples/red-bot.json)。
+3. 用形体的 `part` 标记部位，限 56 个字符。未标记的上色保留原归属。助手按部位和 XZ 连通区域拆片，必要时尝试保留共用连接板。相邻层留出至少 3×4 或 4×3 的实心重叠区，给双格榫销留出从正面或背面插入的通路。
+4. `round:true` 会给盒体倒圆角，或修剪轮廓图案上依附于实心区的单颗尖角。精细花纹另画。顶层 `hollow:true` 尝试挖去内部拼豆，保留外表、槽边和必要支撑。两项默认关闭。
+5. 先核对试画和下表，再用原修订号、新请求编号和 `previewId` 调用 `canvas_commit`。用户要求先看时等确认。一次撤销可移除整件。完整示例见[赤豆号](examples/red-bot.json)。
+
+| 预览中的 `plan` | 检查方法 |
+| --- | --- |
+| `material`、`beads`、`counts` | 实心用量 `solid` 减去节省的 `removed` 等于最终用量 `beads`，含榫销。按色号备料看 `counts`，颜色合并看 `mergedColors` |
+| `sections`、`joints` | 部位对应的层板编号、每根销穿过的层板和插入方向 `from`。层板和销分别从 1 编号。榫销位置加 `model.offset` 得到世界坐标 |
+| `views` | 色彩图从左到右依次为正面、右侧、背面。每个方向统计可见格、色数、可见销格 `pinBeads` 和销编号 `exposedPins`。色彩图只显示本次模型。用 `canvas_render_3d` 和同一 `previewId` 核对场景及俯视图 |
+| `singleAnchor`、`criticalPins` | 前者列出只穿一根销的层板，后者列出拔掉后整件会分离的销。优先加宽重叠区 |
+| `centerInsideBase` | 假设每颗豆等重，检查重心投影是否在底层豆心的凸包内。另查与已有模型的干涉，熨烫收缩和插拔松紧需要试拼 |
+
+最多 64 个形体、62 个输入颜色、64 个零件（含销）。形体包围盒格数之和、拆件矩形格数之和各不超过 16,384。遇到几何错误按 `hint` 和设计坐标 `at` 修改，换新请求编号重试。等轴渲染不可用时检查 `renderError`。
 
 ### 自定义板件、空心外壳和已有作品编辑
 
@@ -80,6 +91,23 @@
 3. 用 `canvas_render_3d` 从正、右、顶视图看各面圆孔。用 `canvas_read_3d` 的 `objects` 核对零件编号与世界孔向，`cells` 核对接缝占格。`check` 提示待拆件、孤立、薄弱和单颗区域。另行检查装配顺序和实际熨烫公差。在编辑器内保存工程。
 
 自由绘制用 `cells`、`line`、`box`，默认只在空位添加，`axis` 默认 `z`。`paint` 只改已有拼豆，`erase` 擦除且省略色号。`grid` 可沿剩余正轴延伸 `depth` 层，`.` 跳过，`_` 擦除。对象操作有 `move`、`rotate`（每转 90°）、`hollow`、`split`、`group` 和 `ungroup`。拆件只分离平面，榫槽需要自行设计。
+
+### 图纸和接缝
+
+要把一件作品分成多个组件，在 `model` 内按零件顺序填 `partGroups`，例如 `["左翼","右翼","左翼","右翼",null]`。同名多片成为一个子组件，单片和 `null` 直接归总装。分层建模时用 `part` 指明部位，助手会把多部位模型的层板与榫销分组。用 `objects` 的 `parent` 对照分组。
+
+以下两种读取都接受当前修订号，也可以加上 `previewId` 检查尚未应用的方案。把 `nextCursor` 作为下次的 `cursor`，直到返回 `null`。
+
+| 读取视图 `view` | 返回内容 |
+| --- | --- |
+| `joints` | 每项的 `a`、`b` 是接触零件的临时编号。`faces` 为相邻格共用的面数。`kind` 区分平行贴面 `parallel`、共面接边 `edge`、交叉板 `cross` 和含自由体的接触 `contact` |
+| `boards` | `total` 为图纸排版张数，`items` 每次最多一张。`number` 从 1 开始，`side` 为格数，`beads` 和 `counts` 为本张用量。`parts` 列出 `id`、`parent`、`label`、`beads`、左上角 `x,y`、尺寸 `width,height` 和编号起始列 `labelX`。坐标从 0 开始 |
+
+交叉板的 `slots` 统计两侧有槽壁、榫片至少伸向一侧的连续榫段，`through` 只计伸向两侧的部分。还需核对插入路径、防脱和实际松紧。
+
+先用 `check` 找出 `split:true` 的零件。自由体或断开的片区须先拆件，否则图纸排版返回 `INVALID_GEOMETRY`。助手只读取可见零件。编辑器默认导出可见制作件，勾选「包含隐藏零件」只改变本地导出范围。
+
+默认 104 × 104，每份单独排入，优先省页，再减少组件跨页。相邻零件四周和对角至少留一格，外框可以在空白处交叠。零件保留原方向，单片超限时独占一张加大图。图纸排版不会移动场景里的零件。选择「导出图纸」查看图纸，点击零件查看详图。材料表和组件索引过长时在文件内续页。
 
 ## 画一座灯塔
 

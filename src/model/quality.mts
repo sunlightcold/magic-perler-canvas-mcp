@@ -17,14 +17,16 @@ function chain(points: XY[]) {
 
 // Conservative standing check on a level surface. Treat all beads as equal mass
 // and use the centers of the lowest beads, not their outer radii, for support.
-export function quality(beads: Bead[], colors: Record<string, string>) {
+export function quality(beads: Bead[]) {
   const min: Point = [127, 127, 127], max: Point = [-127, -127, -127];
   const counts = new Map<string, number>();
+  const colors = new Map<string, string>();
   let sx = 0, sy = 0;
-  for (const { x, y, z, code } of beads) {
+  for (const { x, y, z, code, ink } of beads) {
     sx += x;
     sy += y;
     counts.set(code, (counts.get(code) ?? 0) + 1);
+    colors.set(ink, code);
     [x, y, z].forEach((value, i) => {
       min[i] = Math.min(min[i], value);
       max[i] = Math.max(max[i], value);
@@ -35,10 +37,10 @@ export function quality(beads: Bead[], colors: Record<string, string>) {
     .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const hull = [...chain(points), ...chain(points.reverse())];
   const supported = hull.length >= 3 && hull.every((p, i) => cross(p, hull[(i + 1) % hull.length], center) > 0);
-  const values = Object.values(colors);
-  const mergedColors = [...new Set(values.filter((code, i) => values.indexOf(code) !== i && counts.has(code)))];
+  const values = [...colors.values()];
+  const mergedColors = [...new Set(values.filter((code, i) => values.indexOf(code) !== i))];
   return {
     size: min.map((n, i) => max[i] - n + 1), counts: Object.fromEntries(counts),
-    mergedColors, centerInsideBase: supported
+    colors: Object.fromEntries(colors), mergedColors, centerInsideBase: supported
   };
 }

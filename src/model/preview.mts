@@ -32,7 +32,7 @@ export async function previewModel(bridge: Bridge, design: Design, signal: Abort
     seen.add(cursor);
   } while (true);
 
-  const { ops, model, plan } = compileModel(design, palette);
+  const { ops, model, plan, viewsPng } = compileModel(design, palette);
   const preview = await call('canvas_draw_3d', { ...stamp, requestId, mode: 'preview', ops, model });
   ensure(preview.status === 'previewed' && preview.revision === expectedRevision &&
     preview.beadDelta === plan.beads, 'SCOPE_DENIED');
@@ -44,15 +44,15 @@ export async function previewModel(bridge: Bridge, design: Design, signal: Abort
   if ((review.items as { id: string }[]).some(item => receipt.ids.includes(item.id))) {
     throw new ModelError('The editor flagged a new part. Widen thin details or simplify the outline and preview again.');
   }
-  const next = 'Review front and top with canvas_render_3d and this previewId. Check singleAnchor sheets for rotation, mergedColors for lost contrast and centerInsideBase for tipping risk. Use canvas_commit with a NEW requestId only after review.';
+  const next = 'Review the color maps (front, right, back) and plan.views. Check the top with canvas_render_3d and this previewId. Inspect criticalPins and singleAnchor for weak joints, mergedColors for lost contrast and centerInsideBase for tipping risk. Use canvas_commit with a NEW requestId after review.';
   let image: CanvasResult;
   try {
     image = await call('canvas_render_3d', { ...stamp, previewId, view: 'iso' });
   } catch (error) {
     // An unavailable WebGL renderer must not hide a checked, still-valid preview.
     if (!(error instanceof CanvasError) || error.code !== 'INTERNAL_ERROR') throw error;
-    return { ...preview, plan, renderError: error.code, next: 'Iso render unavailable. ' + next };
+    return { ...preview, plan, viewsPng, renderError: error.code, next: 'Iso render unavailable. ' + next };
   }
   ensure(image.revision === expectedRevision && image.total === preview.total && image.png, 'SCOPE_DENIED');
-  return { ...preview, plan, png: image.png, next };
+  return { ...preview, plan, viewsPng, png: image.png, next };
 }

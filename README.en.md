@@ -24,9 +24,15 @@ Once installed, tell your AI what to draw. New patterns open automatically. To c
 
 **Automatic layered model**
 
-> Make a red robot with raised gold ear cups and ice blue eyes. Check pin placement and balance, then show front and isometric previews.
+> Make a red robot with gold ear cups and ice blue eyes. Round the shell, save beads where possible and show me the front, side and back first.
 
-Use `canvas_model_3d` to match the current palette, slice a volume into sheets, add pins and check the preview. It needs no Python or client-specific skill. [Robot data](examples/red-bot.json) · [Modeling guide](TOOLS.en.md#automatic-layered-models)
+`canvas_model_3d` divides each section into sheets, places pins and previews the assembly. Enable hollowing to compare bead counts with the solid version. [Robot data](examples/red-bot.json) · [Modeling guide](TOOLS.en.md#automatic-layered-models)
+
+**Prepare for assembly**
+
+> Group the head, body and accessories. Check which tabs pass through their slots, pack the pieces on 104 × 104 boards and list the beads for each board.
+
+Choose **Export patterns** in the 3D editor to inspect the layout, open a detailed pattern, save a page as PNG or download the full PDF. [Boards and joints](TOOLS.en.md#boards-and-joints)
 
 **Start from an idea**
 

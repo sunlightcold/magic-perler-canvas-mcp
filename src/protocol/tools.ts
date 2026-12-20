@@ -24,10 +24,12 @@ export const layerAction = z.enum([
 
 const editorKind = z.enum(['2d', '3d']).optional();
 export const modelLabel = z.string().trim().min(1).max(64).regex(/^[^\p{Cc}\p{Cf}]+$/u);
+const partLabels = z.array(modelLabel.nullable()).min(1).max(128).optional();
 const model = z.strictObject({
   name: modelLabel,
   placement: z.enum(['center', 'world']).optional(),
-  partNames: z.array(modelLabel.nullable()).min(1).max(128).optional(),
+  partNames: partLabels,
+  partGroups: partLabels.describe('One entry per panel or selected part. Repeated names create subassemblies. Null keeps the part under the main model.'),
 });
 export type SpatialModel = z.infer<typeof model>;
 
@@ -56,7 +58,7 @@ export const schemas = {
     mode: z.enum(['preview', 'apply']), ops: operationsSchema, newLayer: z.boolean().optional(),
   }),
   canvas_read_3d: current.extend({
-    view: z.enum(['objects', 'cells', 'check']), cursor: z.int().nonnegative().optional(),
+    view: z.enum(['objects', 'cells', 'check', 'boards', 'joints']), cursor: z.int().nonnegative().optional(),
     limit: z.int().min(1).max(1024).optional(), previewId: identifier.optional(),
   }),
   canvas_render_3d: current.extend({ view: spatialView, previewId: identifier.optional() }),
@@ -67,7 +69,8 @@ export const schemas = {
     const count = ops.length === 1 && ops[0].kind === 'group' && ops[0].ids.length >= 2 ? ops[0].ids.length
       : ops.every(op => op.kind === 'panel') ? ops.length : 0;
     const names = model.partNames?.filter(name => name !== null) ?? [];
-    return count > 0 && (!model.partNames || model.partNames.length === count) && new Set(names).size === names.length;
+    return count > 0 && (!model.partNames || model.partNames.length === count) &&
+      (!model.partGroups || model.partGroups.length === count) && new Set(names).size === names.length;
   }),
   canvas_commit: mutation.extend({ previewId: identifier }),
   canvas_history: mutation.extend({ action: z.enum(['undo', 'redo']), operationId: identifier.optional() }),

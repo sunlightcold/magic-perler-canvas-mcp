@@ -393,9 +393,20 @@ test('model recipes use only checked v2 requests, paged colors, one preview, QA 
   assert.equal(render.previewId, previewId);
   const result = await trial;
   assert.equal(result.structuredContent.previewId, previewId);
+  const back = host.call('canvas_render_3d', { canvasId: stamp.canvasId, expectedRevision: stamp.revision,
+    view: 'back', previewId });
+  const camera = await step('canvas_render_3d', { ...stamp, view: 'back', width: 1, height: 1, total: 24, png });
+  assert.equal(camera.view, 'back');
+  assert.equal((await back).structuredContent.view, 'back');
   assert.equal(result.structuredContent.plan.colors['#FF0011'], 'X2');
   assert.equal(result.content[1].data, png);
   assert.equal(result.structuredContent.png, undefined);
+  assert.equal(result.content[2].mimeType, 'image/png');
+  const views = Buffer.from(result.content[2].data, 'base64');
+  assert.equal(views.toString('ascii', 1, 4), 'PNG');
+  assert.ok(views.readUInt32BE(16) > 2 * views.readUInt32BE(20));
+  assert.equal(result.structuredContent.viewsPng, undefined);
+  assert.equal(result.structuredContent.plan.views.back.visible, 12);
 });
 
 test('sends a named model as one editor preview and validates its layout receipt', async t => {
@@ -456,9 +467,9 @@ test('3D connection validates the requested view, hides unrelated metadata and r
   const current = { canvasId: 'spatial', expectedRevision: 1 };
   assert.equal((await host.call('canvas_layer', { ...current, requestId: 'wrong', action: 'create' }))
     .structuredContent.code, 'SCOPE_DENIED');
-  async function read(result) {
+  async function read(result, view = 'cells') {
     const event = once(ws, 'message', { signal: AbortSignal.timeout(2000) });
-    const pending = host.call('canvas_read_3d', { ...current, view: 'cells', limit: 1 });
+    const pending = host.call('canvas_read_3d', { ...current, view, limit: 1 });
     const request = await channel.open(String((await event)[0]));
     assert.equal(request.name, 'canvas_read_3d');
     ws.send(await channel.seal({ kind: 'result', id: request.id, result }));
@@ -467,6 +478,30 @@ test('3D connection validates the requested view, hides unrelated metadata and r
   const bead = { id: 'n123456789abc', code: 'A1', point: [-1, 0, 1] };
   const page = { canvasId: 'spatial', revision: 1, view: 'cells', total: 1, items: [bead], nextCursor: null };
   assert.deepEqual((await read(page)).structuredContent, page);
+  const piece = { id: bead.id, parent: null, label: 'P01', labelX: 0, beads: 1, x: 0, y: 0, width: 1, height: 1 };
+  const sheet = { number: 1, side: 104, beads: 1, parts: [piece], counts: [{ code: 'A1', count: 1 }] };
+  const packed = { ...page, view: 'boards', items: [sheet] };
+  assert.deepEqual((await read(packed, 'boards')).structuredContent, packed);
+  for (const patch of [{ total: 0 }, { nextCursor: 0 }, { total: 2 }, { items: [{ ...sheet, number: 2 }] },
+    { revision: 2 }, { items: [{ ...sheet, beads: 2 }] }, { items: [{ ...sheet, side: 105 }] }]) {
+    const reply = await read({ ...packed, ...patch }, 'boards');
+    assert.equal(reply.structuredContent.code, 'SCOPE_DENIED');
+  }
+  const link = { a: bead.id, b: 'n123456789def', kind: 'cross', faces: 8, slots: 1, through: 1 };
+  const joints = { ...page, view: 'joints', items: [link] };
+  assert.deepEqual((await read(joints, 'joints')).structuredContent, joints);
+  for (const patch of [{ name: 'private-label' }, { through: 2 }, { b: bead.id }, { kind: 'edge' }]) {
+    const reply = await read({ ...joints, items: [{ ...link, ...patch }] }, 'joints');
+    assert.equal(reply.structuredContent.code, 'SCOPE_DENIED');
+    assert.doesNotMatch(JSON.stringify(reply), /private-label/);
+  }
+  for (const patch of [{ name: 'private-label' }, { label: 'private-label' }, { x: 104 }, { labelX: 1 },
+    { parent: 'private-label' }]) {
+    const wrong = { ...sheet, parts: [{ ...piece, ...patch }] };
+    const reply = await read({ ...packed, items: [wrong] }, 'boards');
+    assert.equal(reply.structuredContent.code, 'SCOPE_DENIED');
+    assert.doesNotMatch(JSON.stringify(reply), /private-label/);
+  }
   for (const patch of [{ items: [{ ...bead, gallery: 'private-label' }] }, { items: [bead, bead] },
     { view: 'objects', items: [] }, { canvasId: 'wrong' }]) {
     const reply = await read({ ...page, ...patch });
