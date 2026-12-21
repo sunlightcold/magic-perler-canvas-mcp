@@ -27,6 +27,7 @@ test('stdio lists only the canvas tools before connecting and rejects out-of-sco
   const model = tools.find(tool => tool.name === 'canvas_model_3d');
   assert.match(model.description, /previewId/);
   assert.ok(model.inputSchema.properties.forms);
+  assert.ok(model.inputSchema.properties.pinFreeZones);
   assert.equal(model.inputSchema.properties.mode, undefined);
   assert.equal(model.annotations.destructiveHint, false);
   assert.match(spatial.description, /model/);

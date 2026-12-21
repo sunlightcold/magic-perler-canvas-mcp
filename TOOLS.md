@@ -20,13 +20,15 @@
 | `canvas_draw` | `canvasId`, `expectedRevision`, `requestId`, `mode`, `ops` | `newLayer` | 默认在当前层绘制。设 `newLayer: true` 把建层和绘制合为一步。用 `apply` 直接绘制，用户要求预览时用 `preview` |
 | `canvas_read_3d` | `canvasId`, `expectedRevision`, `view` | `cursor`, `limit`, `previewId` | 分页读取 `objects`、`cells`、`check`、`joints`，默认 256 项，最多 1,024 项。`boards` 每次返回一张图纸 |
 | `canvas_render_3d` | `canvasId`, `expectedRevision`, `view` | `previewId` | 模型 PNG，支持 `iso`、`front`、`right`、`back` 和 `top` 视图 |
-| `canvas_model_3d` | `canvasId`, `expectedRevision`, `requestId`, `name`, `forms` | `placement`, `hollow` | 分件、布销和减料，返回装配方案、等轴图及正侧背色彩图，确认后使用 canvas_commit |
+| `canvas_model_3d` | `canvasId`, `expectedRevision`, `requestId`, `name`, `forms` | `placement`, `hollow`, `pinFreeZones` | 分件、布销和减料，返回装配方案、等轴图及正侧背色彩图，确认后使用 canvas_commit |
 | `canvas_draw_3d` | `canvasId`, `expectedRevision`, `requestId`, `mode`, `ops` | `model` | 新模型自动居中、命名和分组。直接绘制用 `apply`，试画用 `preview` |
 | `canvas_commit` | `canvasId`, `expectedRevision`, `requestId`, `previewId` | 无 | 应用有效预览，返回 `applied` 和 `operationId`。无需重发绘制指令 |
 | `canvas_history` | `canvasId`, `expectedRevision`, `requestId`, `action` | `operationId` | `undo` 或 `redo` 操作当前图纸的历史记录。指定编号时仅在栈顶匹配时执行 |
 | `canvas_result` | `requestId` | `canvasId` 或 `scope` | 查询原请求的状态和结果。新建图纸传 `scope: "create"`，其余请求传 `canvasId`，两者选一 |
 
 ### 读写画布
+
+支持进度显示的编辑器会在本地逐步显示较大的二维绘制或三维新增批次。数字只统计本次写入的格子。预览保持画布原样，写入完成后整批进入撤销历史。无需额外调用工具查询绘制进度。
 
 - **画布与修订号**　从 `canvas_inspect` 取得 `canvasId` 和 `revision`，分别填入 `canvasId` 和 `expectedRevision`。每次修改成功后使用返回的新修订号。`canvasId` 只在本次连接中有效。
 - **目标图层**　`canvas_inspect.layers` 按从下到上的顺序列出像素层。索引从 0 开始，`active` 标识当前层。用 `view: "target"` 读取当前层，用 `view: "composite"` 读取可见拼豆。
@@ -40,6 +42,8 @@
 ## 直接绘制 3D 拼豆
 
 ### 自动分层建模
+
+可选的 `pinFreeZones` 最多指定 16 个禁止布销的矩形，例如 `[{"x":-4,"z":12,"width":9,"height":6}]`。从模型局部 XZ 左下角开始，宽高按格数计算，覆盖所有深度。两格销孔均会避让，剩余位置必须能连通各片。
 
 人物、摆件和浮雕优先试用 `canvas_model_3d`。接入 3D 编辑器后用 `canvas_inspect` 取得当前编号与修订号。示例中需替换这两个值。
 
@@ -66,6 +70,8 @@
 | `sections`、`joints` | 部位对应的层板编号、每根销穿过的层板和插入方向 `from`。层板和销分别从 1 编号。榫销位置加 `model.offset` 得到世界坐标 |
 | `views` | 色彩图从左到右依次为正面、右侧、背面。每个方向统计可见格、色数、可见销格 `pinBeads` 和销编号 `exposedPins`。色彩图只显示本次模型。用 `canvas_render_3d` 和同一 `previewId` 核对场景及俯视图 |
 | `singleAnchor`、`criticalPins` | 前者列出只穿一根销的层板，后者列出拔掉后整件会分离的销。优先加宽重叠区 |
+| `criticalSheets` | 列出失效后其他层板会分成多组的板号，从 1 开始。可在另一深度增加跨越相同部位的支撑板 |
+| `support` | `center` 为模型局部 XY 重心投影，`contacts` 为最底层豆数，`margin` 为到支撑凸包各边所在直线的最小有向距离，单位为豆距。正值在内，零在边界，负值在外，底部无法围成面时为 `null` |
 | `centerInsideBase` | 假设每颗豆等重，检查重心投影是否在底层豆心的凸包内。另查与已有模型的干涉，熨烫收缩和插拔松紧需要试拼 |
 
 最多 64 个形体、62 个输入颜色、64 个零件（含销）。形体包围盒格数之和、拆件矩形格数之和各不超过 16,384。遇到几何错误按 `hint` 和设计坐标 `at` 修改，换新请求编号重试。等轴渲染不可用时检查 `renderError`。

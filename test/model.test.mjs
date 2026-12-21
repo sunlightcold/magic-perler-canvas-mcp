@@ -64,6 +64,35 @@ test('the packaged robot has two or more anchors per sheet and its mass projects
 test('a top-heavy overhang outside its feet triggers the balance warning', () => {
   const { plan } = verify([solid([4, 4, 3]), solid([16, 4, 8], [0, 0, 3])]);
   assert.equal(plan.centerInsideBase, false);
+  assert.ok(plan.support.margin < 0);
+});
+
+test('measures the nearest support edge in bead pitches across the full footprint', () => {
+  const { plan } = verify([solid([10, 6, 7], [-6, -2, 4])]);
+  assert.deepEqual(plan.support, { center: [-1.5, 0.5], contacts: 60, margin: 2.5 });
+});
+
+test('equivalent seats spread the two pins across a wide plinth', () => {
+  const { plan } = verify([solid([19, 5, 5], [-9, 0, 0])]);
+  const x = plan.joints.map(joint => joint.origin[0]);
+  assert.ok(Math.min(...x) < -4 && Math.max(...x) > 4);
+  assert.deepEqual(plan.criticalSheets, []);
+  assert.equal(plan.joints.length, 2);
+  assert.deepEqual(plan.criticalPins, []);
+});
+
+test('both cells of a pin avoid protected details in local XZ even off the origin', () => {
+  const forms = [solid([17, 4, 10], [-8, 2, 8])];
+  const zone = { x: -4, z: 8, width: 9, height: 10 };
+  const design = modelSchema.parse({ ...base, forms, pinFreeZones: [zone] });
+  const { plan } = compileModel(design, palette);
+  assert.equal(plan.joints.length, 2);
+  assert.deepEqual(plan.criticalPins, []);
+  for (const { origin: [x], plane } of plan.joints) {
+    assert.ok(x > 4 || x + Number(plane === 'xy') < -4);
+  }
+  const blocked = { ...design, pinFreeZones: [{ ...zone, x: -8, width: 17 }] };
+  assert.throws(() => compileModel(blocked, palette), error => error.hint?.includes('pinFreeZones'));
 });
 
 test('both guides contain a working starter design', () => {
@@ -346,8 +375,20 @@ test('touching sections that would fall apart share an interior support chosen f
   assert.equal(model.partNames.filter(name => name.startsWith('灯座 ')).length, 4);
   assert.equal(model.partNames.filter(name => name.startsWith('灯罩 ')).length, 4);
   const support = model.partNames.indexOf('连接板 1') + 1;
+  assert.deepEqual(plan.criticalSheets, [support]);
   assert.equal(ops[support - 1].origin[1], 2);
   assert.equal(plan.joints.filter(j => j.sheets.includes(support)).length, 4);
+});
+
+test('two continuous ribs keep named sections connected if one rib fails', () => {
+  const forms = [solid([14, 1, 16], [0, 1, 0]), solid([14, 1, 16], [0, 3, 0])];
+  for (const y of [0, 2, 4]) {
+    forms.push({ ...solid([14, 1, 8], [0, y, 0]), part: '底座' },
+      { ...solid([14, 1, 8], [0, y, 8]), part: '主体' });
+  }
+  const { plan } = verify(forms);
+  assert.deepEqual(plan.criticalSheets, []);
+  assert.deepEqual(plan.criticalPins, []);
 });
 
 test('three adjoining named sections share one sound center layer with no duplicate panels', () => {

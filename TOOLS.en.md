@@ -20,13 +20,15 @@ The tools work on the connected canvas, including unsaved edits in the web edito
 | `canvas_draw` | `canvasId`, `expectedRevision`, `requestId`, `mode`, `ops` | `newLayer` | Draw directly with `apply`, or use `preview` when requested. Set `newLayer: true` to create and draw in a single undo step |
 | `canvas_read_3d` | `canvasId`, `expectedRevision`, `view` | `cursor`, `limit`, `previewId` | Page through `objects`, `cells`, `check` or `joints`. Default 256 items, maximum 1,024. For `boards` each call returns up to one board |
 | `canvas_render_3d` | `canvasId`, `expectedRevision`, `view` | `previewId` | Model-only PNG in `iso`, `front`, `right`, `back` or `top` view |
-| `canvas_model_3d` | `canvasId`, `expectedRevision`, `requestId`, `name`, `forms` | `placement`, `hollow` | Plan sections, pins and bead savings. Review the isometric view and three color maps before canvas_commit |
+| `canvas_model_3d` | `canvasId`, `expectedRevision`, `requestId`, `name`, `forms` | `placement`, `hollow`, `pinFreeZones` | Plan sections, pins and bead savings. Review the isometric view and three color maps before canvas_commit |
 | `canvas_draw_3d` | `canvasId`, `expectedRevision`, `requestId`, `mode`, `ops` | `model` | Center, name and group a model. Use `apply` to draw or `preview` to review the batch |
 | `canvas_commit` | `canvasId`, `expectedRevision`, `requestId`, `previewId` | None | Apply a valid preview without resending the operations. Returns `applied` and an `operationId` |
 | `canvas_history` | `canvasId`, `expectedRevision`, `requestId`, `action` | `operationId` | `undo` or `redo` the latest step in this editor. Supply an ID to require a matching step |
 | `canvas_result` | `requestId` | `canvasId` or `scope` | Look up a request’s status and result. Provide exactly one of `scope: "create"` for creation or `canvasId` for other requests |
 
 ### Reading and writing a canvas
+
+Compatible editors show larger 2D writes and additive 3D batches locally. The counter covers the current batch only. A preview leaves the canvas unchanged. A completed batch adds one history entry. No progress polling is needed.
 
 - **Canvas and revision.** Use `canvasId` and `revision` from `canvas_inspect` as `canvasId` and `expectedRevision`. After each successful edit, use the returned revision. The canvas ID is valid for the current connection.
 - **Layers.** `canvas_inspect.layers` lists pixel layers from bottom to top, starting at index 0. Look for `active` to find the current layer. Use `view: "target"` to read it or `view: "composite"` to read the visible beads.
@@ -40,6 +42,8 @@ The tools work on the connected canvas, including unsaved edits in the web edito
 ## Draw in 3D
 
 ### Automatic layered models
+
+Use `pinFreeZones` to protect up to 16 rectangles, for example `[{"x":-4,"z":12,"width":9,"height":6}]`. Each starts at a lower-left corner in local XZ with width and height in beads. Both cells of each pin avoid these areas at every depth. Leave enough room to connect all sheets.
 
 Try `canvas_model_3d` for figures, ornaments and reliefs. Connect to a 3D scene and substitute the ID and revision from `canvas_inspect`.
 
@@ -66,6 +70,8 @@ Try `canvas_model_3d` for figures, ornaments and reliefs. Connect to a 3D scene 
 | `sections`, `joints` | Sheet numbers per section, sheets per pin and insertion side `from`. Sheets and pins each start at 1. Add `model.offset` to pin origins for world coordinates |
 | `views` | Color maps show the new model from the front, right and back, left to right. Each view reports visible cells, color count, `pinBeads` and `exposedPins`. Use `canvas_render_3d` with the same `previewId` to check the scene and top view |
 | `singleAnchor`, `criticalPins` | Sheets held by one pin and pins whose removal separates the assembly. Widen overlaps to make space for a second pin |
+| `criticalSheets` | One-based sheet numbers whose failure would disconnect other sheets. Bridge the same sections at another depth |
+| `support` | `center` is the projected XY center of mass in local coordinates. `contacts` counts bottom beads. `margin` is the minimum signed clearance to the supporting lines of the footprint in bead pitches. Positive is inside, zero on the boundary, negative outside and `null` means no supporting area |
 | `centerInsideBase` | Assumes equal mass and tests the projected center against the convex hull of bottom bead centers. Check other objects for interference and test fit and shrinkage with real beads |
 
 Allow up to 64 forms, 62 input colors and 64 parts including pins. The sum of form box volumes and the sum of panel areas must each fit 16,384 cells. Use `hint` and local `at` coordinates to revise geometry and retry with a new request ID. Check `renderError` if the isometric render is unavailable.

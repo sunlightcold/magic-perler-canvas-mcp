@@ -36,11 +36,16 @@ export function quality(beads: Bead[]) {
   const points = beads.filter(b => b.z === min[2]).map(({ x, y }): XY => [x, y])
     .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const hull = [...chain(points), ...chain(points.reverse())];
-  const supported = hull.length >= 3 && hull.every((p, i) => cross(p, hull[(i + 1) % hull.length], center) > 0);
+  // Signed clearance to the most limiting support line, in bead pitches.
+  const margin = hull.length < 3 ? null : Math.min(...hull.map((p, i) => {
+    const q = hull[(i + 1) % hull.length];
+    return cross(p, q, center) / Math.hypot(q[0] - p[0], q[1] - p[1]);
+  }));
   const values = [...colors.values()];
   const mergedColors = [...new Set(values.filter((code, i) => values.indexOf(code) !== i))];
   return {
     size: min.map((n, i) => max[i] - n + 1), counts: Object.fromEntries(counts),
-    colors: Object.fromEntries(colors), mergedColors, centerInsideBase: supported
+    colors: Object.fromEntries(colors), mergedColors, centerInsideBase: margin !== null && margin > 0,
+    support: { center, contacts: points.length, margin },
   };
 }

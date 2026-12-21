@@ -44,7 +44,7 @@ export async function previewModel(bridge: Bridge, design: Design, signal: Abort
   if ((review.items as { id: string }[]).some(item => receipt.ids.includes(item.id))) {
     throw new ModelError('The editor flagged a new part. Widen thin details or simplify the outline and preview again.');
   }
-  const next = 'Review the color maps (front, right, back) and plan.views. Check the top with canvas_render_3d and this previewId. Inspect criticalPins and singleAnchor for weak joints, mergedColors for lost contrast and centerInsideBase for tipping risk. Use canvas_commit with a NEW requestId after review.';
+  const next = 'Review the color maps (front, right, back) and plan.views. Check the top with canvas_render_3d and this previewId. Check singleAnchor, criticalPins and criticalSheets for weak joints, mergedColors for contrast and support.margin for tipping risk (bead pitches, positive inside). Use canvas_commit with a NEW requestId after review.';
   let image: CanvasResult;
   try {
     image = await call('canvas_render_3d', { ...stamp, previewId, view: 'iso' });

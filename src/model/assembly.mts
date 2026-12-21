@@ -71,7 +71,7 @@ export function compileModel(design: Design, palette: Palette) {
   const { beads: solid } = voxelize(design, palette);
   const cut = slice(solid);
   cut.forEach(checkSheet);
-  const { layers, pins, criticalPins } = planPins(cut);
+  const { layers, pins, criticalPins, criticalSheets } = planPins(cut, design.pinFreeZones);
   layers.forEach(checkSheet);
   const { sheets, beads, report } = materials(layers, solid, design.hollow ?? false);
   const { sections, panels, partNames, numbers, pinGroup } = groupSheets(sheets, design);
@@ -92,6 +92,7 @@ export function compileModel(design: Design, palette: Palette) {
       ...(sections.length > 1 && { partGroups }) },
     plan: { beads: beads.length, sheets: sheets.length, joints, singleAnchor,
       material: { solid: solid.length, removed: solid.length - beads.length },
-      views, criticalPins, sections, ...report }
+      views, criticalPins, criticalSheets: criticalSheets.map(id => numbers[id]).sort((a, b) => a - b),
+      sections, ...report }
   };
 }

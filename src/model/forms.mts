@@ -24,9 +24,13 @@ const pattern = z.strictObject({
   legend: z.record(z.string().regex(/^[A-Za-z0-9]$/), color),
   depth: size.optional().describe('Extend along +Y, default 1. Use thicker regions for relief.'),
 });
+const coordinate = z.int().min(-127).max(127);
+const pinFreeZone = z.strictObject({ x: coordinate, z: coordinate, width: size, height: size });
 export const modelSchema = z.strictObject({
   canvasId: identifier, expectedRevision: z.int().nonnegative(), requestId: identifier,
   name: modelLabel, placement: z.enum(['center', 'world']).optional(),
+  pinFreeZones: z.array(pinFreeZone).max(16).optional().describe(
+    'Keep both cells of every pin out of these local XZ rectangles at all depths. Use lower-left x,z and bead counts. Protect eyes and fine motifs.'),
   hollow: z.boolean().optional().describe('Save beads inside the model while keeping the surfaces, supports and pin rims.'),
   forms: z.array(z.union([box, solid, pattern])).min(1).max(LIMITS.maxOps)
     .describe('In order, later beads replace earlier ones. For example [{"kind":"ellipsoid","origin":[0,0,0],"size":[13,7,11],"color":"#E86C31"}].'),

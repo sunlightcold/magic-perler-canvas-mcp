@@ -1,6 +1,6 @@
 {
   "name": "magic-perler-canvas-mcp",
-  "version": "0.1.0-preview.14",
+  "version": "0.1.0-preview.15",
   "private": true,
   "type": "module",
   "description": "让本机 AI 助手通过 MCP 在幻彩拼豆网页编辑器中新建画布、绘制和修改拼豆图纸。",

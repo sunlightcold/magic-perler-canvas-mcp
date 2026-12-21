@@ -1,5 +1,5 @@
 import { LIMITS } from '../shared.mts';
-import { ModelError, type Bead } from './forms.mts';
+import { ModelError, type Bead, type Design } from './forms.mts';
 import { adjacent, point, stride, weakPoint, type Sheet } from './sheets.mts';
 
 type Slot = {
@@ -7,7 +7,7 @@ type Slot = {
   x: number; z: number; exposure: number;
 };
 const distance2 = (a: Slot, b: Slot) => (a.x - b.x) ** 2 + (a.z - b.z) ** 2;
-function slots(sheets: Sheet[]) {
+function slots(sheets: Sheet[], zones: NonNullable<Design['pinFreeZones']>) {
   // Require a complete one-bead rim around each two-cell mortise, including its corners.
   const ranges = new Map<number, { min: number; max: number }>();
   for (const sheet of sheets) for (const [p, { y }] of sheet) {
@@ -20,6 +20,8 @@ function slots(sheets: Sheet[]) {
     const last = new Map<number, Slot>();
     const cross = step === 1 ? stride : 1;
     for (const [id, sheet] of sheets.entries()) for (const [p, { x, y, z }] of sheet) {
+      if (zones.some(area => x < area.x + area.width && x + Number(step === 1) >= area.x &&
+        z < area.z + area.height && z + Number(step === stride) >= area.z)) continue;
       const rim = [-1, 0, 1, 2].flatMap(k => [-1, 0, 1].map(j => p + k * step + j * cross));
       if (!rim.every(q => sheet.has(q))) continue;
       const prev = last.get(p);
@@ -42,7 +44,8 @@ function slots(sheets: Sheet[]) {
     if (back === 2) slot.from = 'back';
     else if (front < 2) return false;
     // Prefer covered ends, then uniform patches. Weight the main face above the back.
-    const detail = (face: Sheet) => Number(slot.rim.some(q => face.get(q)!.code !== face.get(p)!.code));
+    const detail = (face: Sheet) => Number(slot.rim.some(q => face.get(q)!.code !== face.get(p)!.code))
+      + Number(face.get(p + step)!.code !== face.get(p)!.code);
     slot.exposure = 4 * front * (1 + detail(first)) + back * (1 + detail(last));
     return true;
   }).sort((a, b) => b.ids.length - a.ids.length || a.exposure - b.exposure);
@@ -103,11 +106,11 @@ function connections(sheets: Sheet[], options: Slot[]) {
   }
   if (search(sheets.map((_, i) => i))) return selected;
   if (partLimit) throw new ModelError('Reduce depth or simplify separate islands to fit 64 parts.', undefined, 'LIMIT_EXCEEDED');
-  throw new ModelError('No clear pin path. Overlap adjoining XZ sheets by a solid 3×4 or 4×3 area and leave one Y end clear.',
+  throw new ModelError('No clear pin path. Overlap adjoining XZ sheets by a solid 3×4 or 4×3 area outside any pinFreeZones and leave one Y end clear.',
     point(sheets[loose].values().next().value!));
 }
 
-function pinGroups(count: number, pins: Slot[], skip?: Slot) {
+function pinGroups(count: number, pins: Pick<Slot, 'ids'>[], skip?: Slot) {
   const groups = Array.from({ length: count }, (_, id) => id);
   for (const pin of pins) {
     if (pin === skip) continue;
@@ -172,6 +175,18 @@ function criticalLinks(count: number, pins: Slot[]) {
   return links;
 }
 
+// Two sets of redundant pins may still depend on one common plate. Keep
+// each physical pin intact and remove only its contact with the failed sheet.
+function criticalSupports(count: number, pins: Slot[]) {
+  const result: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const remaining = pins.map(pin => ({ ids: pin.ids.filter(id => id !== i) }));
+    const groups = pinGroups(count, remaining);
+    if (new Set(groups).size > 2) result.push(i); // The removed plate is a group by itself.
+  }
+  return result;
+}
+
 // Leave the viewer-facing layer intact wherever shortening a back-inserted
 // pin cannot introduce another single point of failure. A blind mortise still
 // needs two complete layers and an unobstructed insertion from the far end.
@@ -193,7 +208,17 @@ function join(sheets: Sheet[], options: Slot[]) {
   let links = criticalLinks(sheets.length, chosen);
   // Prefer four pitches between centers. On compact sheets accept a diagonal
   // separation of two by two, still requiring the complete rim on both cuts.
-  for (const spacing of [16, 8]) for (const slot of options) {
+  // When length and visibility tie, spread reinforcement across the shared
+  // panels instead of clustering both pins at the start of a scanline.
+  const seats = links.length ? options.map(slot => {
+    let separation = Infinity;
+    for (const id of slot.ids) for (const anchor of anchors[id]) {
+      separation = Math.min(separation, distance2(slot, anchor));
+    }
+    return { slot, separation };
+  }).sort((a, b) => b.slot.ids.length - a.slot.ids.length ||
+    a.slot.exposure - b.slot.exposure || b.separation - a.separation) : [];
+  for (const spacing of [16, 8]) for (const { slot } of seats) {
     if (!links.length || sheets.length + chosen.length >= LIMITS.maxOps) break;
     const { ids, rim } = slot;
     if (!links.some(({ groups }) => ids.some(id => groups[id] !== groups[ids[0]]))) continue;
@@ -205,6 +230,7 @@ function join(sheets: Sheet[], options: Slot[]) {
   }
   const criticalPins = links.map(link => link.pin);
   conceal(sheets.length, chosen, criticalPins);
+  const criticalSheets = criticalSupports(sheets.length, chosen);
   const pins = chosen.map(({ p, step, ids, from }) => {
     const cells: Bead[] = [];
     for (const id of ids) {
@@ -215,12 +241,12 @@ function join(sheets: Sheet[], options: Slot[]) {
     }
     return { plane: step === 1 ? 'xy' as const : 'yz' as const, from, ids, cells };
   });
-  return { pins, criticalPins };
+  return { pins, criticalPins, criticalSheets };
 }
 
-export function planPins(cut: Sheet[]) {
-  const options = slots(cut);
+export function planPins(cut: Sheet[], zones: Design['pinFreeZones'] = []) {
+  const options = slots(cut, zones);
   const layers = supportSections(cut, options);
   if (layers.length < 2) throw new ModelError('Add depth along Y (at least 2) or draw a single panel with canvas_draw_3d.');
-  return { layers, ...join(layers, layers === cut ? options : slots(layers)) };
+  return { layers, ...join(layers, layers === cut ? options : slots(layers, zones)) };
 }
