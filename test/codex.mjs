@@ -84,7 +84,11 @@ export async function codexHost(home, entry) {
     const call = (tool, args = {}) => request('mcpServer/tool/call', {
       threadId: thread.id, server, tool, arguments: args,
     });
-    return { call, close, tools: Object.keys(found.tools) };
+    const listSkills = async () => {
+      const { data } = await request('skills/list', { cwds: [home], forceReload: true });
+      return data.flatMap(result => result.skills);
+    };
+    return { call, close, listSkills, tools: Object.keys(found.tools) };
   } catch (error) {
     await close();
     throw error;

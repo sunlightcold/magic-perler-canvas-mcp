@@ -31,9 +31,25 @@ function checkToolGuide(file, tools) {
 
 test('the verified distribution includes both installation guides without requiring source access', () => {
   const directory = 'dist/release';
-  const { asset } = JSON.parse(readFileSync('install.json'));
+  const { asset, skills } = JSON.parse(readFileSync(join(directory, 'install.json')));
   const guides = ['INSTALL.md', 'INSTALL.en.md'];
   const names = [asset, 'install.json', ...guides, 'THIRD-PARTY-NOTICES.txt', 'red-bot.json'];
+  for (const [kind, skill] of [['2d', 'draw-perler-pixel-art'], ['3d', 'design-3d-perler']]) {
+    const root = 'skills/' + skill + '/';
+    const file = relative => {
+      const path = root + relative;
+      const bytes = readFileSync(path);
+      assert.deepEqual(readFileSync(join(directory, path)), bytes, path);
+      names.push(path);
+      return { path, sha256: createHash('sha256').update(bytes).digest('hex') };
+    };
+    const entry = file('SKILL.md');
+    const source = readFileSync(entry.path, 'utf8');
+    assert.ok(source.startsWith('---\nname: ' + skill + '\n'));
+    const links = [...source.matchAll(/\]\((references\/[^)]+)\)/g)].map(match => match[1]);
+    const references = [...new Set(links)].sort().map(file);
+    assert.deepEqual(skills[kind], { name: skill, ...entry, references });
+  }
   assert.equal(readFileSync(join(directory,'red-bot.json'),'utf8'), readFileSync('examples/red-bot.json','utf8'));
   const sums = readFileSync(join(directory, 'SHA256SUMS'), 'utf8').trimEnd().split('\n');
   assert.equal(sums.length, names.length);
@@ -44,6 +60,10 @@ test('the verified distribution includes both installation guides without requir
   for (const guide of guides) {
     const instructions = readFileSync(join(directory, guide), 'utf8');
     assert.equal(instructions, readFileSync(guide, 'utf8'));
+    for (const { name, path } of Object.values(skills)) {
+      assert.ok(instructions.includes('](' + path + ')'), guide + ' missing ' + path);
+      assert.ok(instructions.includes('`$' + name + '`'), guide + ' missing Codex invocation for ' + name);
+    }
     assert.ok(instructions.includes('](' + guides.find(other => other !== guide) + ')'));
     for (const [, link] of instructions.matchAll(/\]\(([^)]+)\)/g)) {
       assert.ok(link.startsWith('https://') || names.includes(link.split('#')[0]), 'Unpackaged local link ' + link);

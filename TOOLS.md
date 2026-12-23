@@ -8,9 +8,13 @@
 
 ## 工具一览
 
+首次连接、助手重启或上次连接已超过 30 分钟时，在原编辑器点开「AI」，90 秒内发起连接。使用多个浏览器或个人资料时，请从目标图纸复制指令。
+
+只在 `canvas_inspect` 返回 `browserPermission` 或浏览器确实请求同意时，由 AI 在对话中提醒一次。等待、超时和重连都不能证明缺少权限。
+
 | 工具 | 必填参数 | 可选或按条件填写 | 用法与返回值 |
 | --- | --- | --- | --- |
-| `canvas_connect` | 无 | `editorRef`, `kind` | 直接调用时连接最近使用的编辑器。复制的指令包含画布标识时，将 `#` 后的 12 位小写十六进制字符传入 `editorRef`。目标关闭或刷新后停止，不省略标识重试。收到 `processing` 后按 `retryAfterMs` 间隔查询 `canvas_inspect`，仅在 `connecting` 时继续轮询，最长 `expiresInMs`。 |
+| `canvas_connect` | 无 | `editorRef`, `kind`, `browserAccess` | 默认 2D，3D 传 `kind: "3d"`。未指定编号时，在同一浏览器配置内选择最近操作的同类编辑器。复制的指令中，将 `#` 后的 12 位小写十六进制字符传入 `editorRef`，仅在带有 `browserAccess` 时原样传入。目标关闭或刷新后停止，不省略标识重试。收到 `processing` 后按 `retryAfterMs` 间隔查询 `canvas_inspect`，仅在 `connecting` 时继续轮询，最长 `expiresInMs`。 |
 | `canvas_create` | `requestId` | `width`, `height`, `kind` | 新建本地空白画布，已连接时自动切换到新画布。3D 传 `kind: "3d"` 并省略尺寸。2D 宽高同时省略时为 50 × 50 格，指定时均为 1 到 300 的整数。返回 `processing` 或 `ready` |
 | `canvas_inspect` | 无 | 无 | 传入 `{}`，获取状态、画布编号、修订号、尺寸、目标图层、操作限额和可撤销或重做的操作编号。暂停时只返回 `state: "paused"` |
 | `canvas_palette` | `canvasId`, `expectedRevision` | `cursor`, `limit` | 从 `colors` 读取色号和色值。将 `nextCursor` 作为下一页的 `cursor`，直到返回 `null`。每页默认 64 色，最多 128 色 |
@@ -230,10 +234,12 @@ async function undoRecolor(applied) {
 | `SETUP_REQUIRED` | 检查助手本地目录的所有者和权限，确保只有当前用户可以读写 |
 | `NOT_CONNECTED`、`SESSION_ENDED` | 当前没有活动连接。按[连接方式](INSTALL.md#开始绘制)打开目标图纸 |
 | `SESSION_ACTIVE`、`PROJECT_IN_USE` | 等正在进行的连接结束，或检查是否有其他标签页打开同一张图纸 |
+| `DISCOVERY_UNAVAILABLE` | 本机发现端口均不可用。保留原画布，稍后重试同一连接请求 |
 | `CREATED_NOT_BOUND` | 新图纸已创建，打开它并调用 `canvas_connect` |
 | `PAUSED`、`EDITOR_BUSY` | 等用户恢复绘制、结束手头的操作或收起选区，再读取状态 |
 | `STALE_REVISION`、`PREVIEW_EXPIRED` | 重新读取画布，按最新内容生成预览并再次确认 |
-| `INVALID_INPUT`、`OUT_OF_BOUNDS`、`COLOR_NOT_ALLOWED` | 检查 `field`、画布边界和当前色板，修正后再提交 |
+| `INVALID_INPUT`、`OUT_OF_BOUNDS` | 检查 `field` 和画布边界，修正后再提交 |
+| `COLOR_NOT_ALLOWED` | 用 `canvas_palette` 逐页核对目标图纸的色号和色值。精确复原缺色时，先在编辑器启用所需颜色，再重读修订号和色板 |
 | `COLLISION`、`INVALID_GEOMETRY` | 核对零件占格、榫槽位置和每片的连通性 |
 | `OBJECT_LOCKED` | 检查目标对象或父组是否被锁定或隐藏 |
 | `NOT_TOP`、`HISTORY_UNAVAILABLE` | 保留当前编辑，重新查看可撤销或重做的操作 |

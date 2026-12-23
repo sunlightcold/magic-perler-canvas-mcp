@@ -1,4 +1,3 @@
-import { createServer } from 'node:net';
 import { lstatSync, mkdirSync } from 'node:fs';
 import { z } from 'zod';
 import { ensure, exchangeKeys, MIN_PORT } from './shared.mts';
@@ -25,29 +24,17 @@ export function securePath(path: string, directory: boolean) {
   return true;
 }
 
-function getLocalPort() {
-  return new Promise<number>((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      server.close(() => {
-        if (!address || typeof address === 'string') reject(new Error());
-        else resolve(address.port);
-      });
-    });
-  });
-}
-
 export type LaunchSettings = { origin?: string; origin3d?: string; locale?: string; port?: string };
 
 export function accessFactory(home: string, options: LaunchSettings) {
   const { origin, origin3d, locale, port } = settings.parse(options);
+  let exchange: ReturnType<typeof exchangeKeys> | undefined;
   return async (kind: '2d' | '3d' = '2d') => {
     mkdirSync(home, { recursive: true, mode: 0o700 });
     securePath(home, true);
-    const [localPort, exchange] = await Promise.all([port ?? getLocalPort(), exchangeKeys()]);
-    return { origin: kind === '3d' ? origin3d ?? origin : origin, kind, locale, port: localPort, exchange };
+    // Reuse only the process identity. Each connection still has a fresh browser key and challenge.
+    exchange ??= exchangeKeys();
+    return { origin: kind === '3d' ? origin3d ?? origin : origin, kind, locale, port: port ?? 0, exchange: await exchange };
   };
 }
 

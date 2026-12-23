@@ -37,7 +37,8 @@ export const schemas = {
   canvas_connect: z.strictObject({
     kind: editorKind,
     editorRef: z.string().regex(/^[0-9a-f]{12}$/).optional(),
-  }),
+    browserAccess: z.enum(['prompt', 'denied']).optional().describe('Only pass the browserAccess value in a copied editor prompt. Omit if absent.'),
+  }).refine(input => !input.browserAccess || !!input.editorRef),
   canvas_create: z.strictObject({ requestId: identifier, kind: editorKind, width: size.optional(), height: size.optional() })
     .refine(input => (input.width === undefined) === (input.height === undefined) && (input.kind !== '3d' || input.width === undefined)),
   canvas_inspect: z.strictObject({}),

@@ -1,10 +1,10 @@
 {
   "name": "magic-perler-canvas-mcp",
-  "version": "0.1.0-preview.15",
-  "tag": "v0.1.0-preview.15",
+  "version": "0.1.0-preview.16",
+  "tag": "v0.1.0-preview.16",
   "transport": "stdio",
-  "asset": "magic-perler-canvas-mcp-0.1.0-preview.15.mjs",
-  "sha256": "f275b2b755d51f5d0e3d61b49527e94a3eff1d9937ff037e573352bae1195c29",
+  "asset": "magic-perler-canvas-mcp-0.1.0-preview.16.mjs",
+  "sha256": "790265122f89d9b1fdfe989b03c922278568c9e5ff57f7760d58d8ce13b3c0f1",
   "node": ">=22.16",
   "command": "node",
   "args": [
@@ -12,10 +12,45 @@
     "serve"
   ],
   "canvasCompatibility": {
-    "minimumHelperVersion": "0.1.0-preview.8",
+    "minimumHelperVersion": "0.1.0-preview.16",
     "supportedProtocols": [
       "canvas.v2"
     ]
+  },
+  "skills": {
+    "2d": {
+      "name": "draw-perler-pixel-art",
+      "path": "skills/draw-perler-pixel-art/SKILL.md",
+      "sha256": "f2d722a71a18c6d8752f30aa4e774d94c79789d9c763f2eed158d7c19cf86283",
+      "references": []
+    },
+    "3d": {
+      "name": "design-3d-perler",
+      "path": "skills/design-3d-perler/SKILL.md",
+      "sha256": "b05649f3fb1b24a11aa5a1e54d3d859555d173f68a3f38735756fa332a940a8c",
+      "references": [
+        {
+          "path": "skills/design-3d-perler/references/cases.md",
+          "sha256": "d8fbb08eed83c1bbac5c65e386e81a6bdc7c44aad3414ca3dbd7e4e14fff0215"
+        },
+        {
+          "path": "skills/design-3d-perler/references/characters.md",
+          "sha256": "6ac7de34468e2986879b24760ed1a4fe3ba20d9e2915567edded5277be0eb54e"
+        },
+        {
+          "path": "skills/design-3d-perler/references/layers.md",
+          "sha256": "a9e307223725abb058771647510acf06f78ddedf3ec04243cabd8728e8325f62"
+        },
+        {
+          "path": "skills/design-3d-perler/references/panels.md",
+          "sha256": "6be924f17c74fce0ff5dfbd0c94d92b4ccaea846fe2b83ca33fc0fbd54616be2"
+        },
+        {
+          "path": "skills/design-3d-perler/references/structures.md",
+          "sha256": "b30ed8d46cd49d5bf7d7f66ed2acfbfc3d5f1b3a91f598585c0627095923b3c3"
+        }
+      ]
+    }
   },
   "serverName": "perler_canvas",
   "requiresUserPairing": false,

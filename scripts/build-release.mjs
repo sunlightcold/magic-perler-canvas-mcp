@@ -1,8 +1,8 @@
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { globSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const read = path => readFileSync(path, 'utf8');
 const digest = text => createHash('sha256').update(text).digest('hex');
@@ -44,10 +44,23 @@ const notices = [...dependencies].sort().map(path => {
 }).join('\n\n');
 const script = '// 幻彩拼豆画布 MCP ' + pkg.version + '\n' + bundle.outputFiles[0].text +
   '\n// Third-party notices\n' + notices.split('\n').map(s => '// ' + s.trimEnd()).join('\n') + '\n';
+const skillFiles = [];
+function skillFile(path) {
+  const body = read(path);
+  skillFiles.push([path, body]);
+  return { path, sha256: digest(body) };
+}
+const skills = Object.fromEntries(Object.entries(pkg.canvasSkills).map(([kind, name]) => {
+  const root = 'skills/' + name + '/';
+  const entry = skillFile(root + 'SKILL.md');
+  const folder = root + 'references/';
+  const references = globSync('*.md', { cwd: folder }).sort().map(file => skillFile(folder + file));
+  return [kind, { name, ...entry, references }];
+}));
 const manifest = JSON.stringify({
   name: pkg.name, version: pkg.version, tag: 'v' + pkg.version, transport: 'stdio',
   asset, sha256: digest(script), node: pkg.engines.node, command: 'node', args: ['<verified-absolute-path>', 'serve'],
-  canvasCompatibility: pkg.canvasCompatibility,
+  canvasCompatibility: pkg.canvasCompatibility, skills,
   serverName: 'perler_canvas', requiresUserPairing: false,
   tools: ['canvas_connect', 'canvas_create', 'canvas_inspect', 'canvas_palette', 'canvas_read', 'canvas_render',
     'canvas_layer', 'canvas_draw', 'canvas_read_3d', 'canvas_render_3d', 'canvas_draw_3d', 'canvas_model_3d', 'canvas_commit', 'canvas_history', 'canvas_result'],
@@ -59,9 +72,13 @@ const files = [
   ['INSTALL.md', read('INSTALL.md')],
   ['INSTALL.en.md', read('INSTALL.en.md')],
   ['red-bot.json', read('examples/red-bot.json')],
+  ...skillFiles,
 ];
-mkdirSync(dir, { recursive: true });
-for (const [name, body] of files) writeFileSync(join(dir, name), body);
+for (const [name, body] of files) {
+  const file = join(dir, name);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, body);
+}
 writeFileSync(join(dir, 'SHA256SUMS'), files.map(([name, body]) => digest(body) + '  ' + name + '\n').join(''));
 if (process.argv.includes('--update-manifest')) writeFileSync('install.json', manifest);
 console.log(asset, digest(script));

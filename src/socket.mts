@@ -2,7 +2,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import type { IncomingMessage } from 'node:http';
 import type { Access } from './access.mts';
 import {
-  CANVAS_VERSION, LIMITS, MAX_WIRE_BYTES, SOCKET_PATH, channelKeys, ensure, fromPage,
+  CANVAS_VERSION, DISCOVERY_PORTS, LIMITS, MAX_WIRE_BYTES, SOCKET_PATH, channelKeys, ensure, fromPage,
   intent, ordered, proof, randomKey, type Acceptance, type Channel, type HelperFrame, type PageFrame,
 } from './shared.mts';
 
@@ -66,31 +66,53 @@ function connect(ws: WebSocket, setup: Access, callbacks: Callbacks) {
 }
 
 export function listen(access: Access, callbacks: Callbacks, failed: () => void) {
-  const server = new WebSocketServer({
-    host: '127.0.0.1', port: access.port, perMessageDeflate: false, maxPayload: MAX_WIRE_BYTES,
-    verifyClient({ origin, req }: { origin: string; req: IncomingMessage }) {
-      return callbacks.available() && server.clients.size < 4 &&
-        req.socket.remoteAddress === '127.0.0.1' && req.headers.host === '127.0.0.1:' + access.port &&
-        req.url === SOCKET_PATH && origin === access.origin && !req.headers['sec-websocket-protocol'] &&
-        !req.headers['x-forwarded-for'] && !req.headers.forwarded;
-    },
-  });
-  server.on('connection', ws => connect(ws, access, callbacks));
+  let server: WebSocketServer;
+  let reached = false;
   let closed = false;
-  const stop = () => {
+  let settle!: (ok: boolean) => void;
+  const ready = new Promise<boolean>(resolve => { settle = resolve; });
+  function stop() {
     if (closed) return;
     closed = true;
+    settle(false);
     for (const ws of server.clients) ws.terminate();
     server.close();
-  };
-  server.on('error', () => {
-    if (!closed) failed();
-    stop();
-  });
-  const ready = new Promise<boolean>(resolve => {
-    server.once('listening', () => resolve(true));
-    server.once('error', () => resolve(false));
-    server.once('close', () => resolve(false));
-  });
-  return { ready, stop, access };
+  }
+  function bind(port: number) {
+    server = new WebSocketServer({
+      host: '127.0.0.1', port, perMessageDeflate: false, maxPayload: MAX_WIRE_BYTES,
+      verifyClient({ origin, req }: { origin: string; req: IncomingMessage }) {
+        return callbacks.available() && server.clients.size < 4 &&
+          req.socket.remoteAddress === '127.0.0.1' && req.headers.host === '127.0.0.1:' + access.port &&
+          req.url === SOCKET_PATH && origin === access.origin && !req.headers['sec-websocket-protocol'] &&
+          !req.headers['x-forwarded-for'] && !req.headers.forwarded;
+      },
+    });
+    server.on('connection', ws => {
+      reached = true;
+      connect(ws, access, callbacks);
+    });
+    server.once('listening', () => {
+      const address = server.address();
+      if (!address || typeof address === 'string') return stop();
+      // A system ephemeral range may overlap the browser's discovery range.
+      if (DISCOVERY_PORTS.some(candidate => candidate === address.port)) {
+        server.close();
+        return bind(0);
+      }
+      access.port = address.port;
+      settle(true);
+    });
+    server.on('error', (error: NodeJS.ErrnoException) => {
+      if (closed) return;
+      if (port && (error.code === 'EADDRINUSE' || error.code === 'EACCES')) {
+        server.close();
+        return bind(0);
+      }
+      stop();
+      failed();
+    });
+  }
+  bind(access.port);
+  return { ready, stop, access, reached: () => reached };
 }

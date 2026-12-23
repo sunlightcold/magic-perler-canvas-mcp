@@ -10,15 +10,15 @@ Give your AI an idea or a reference image. It can draw a bead pattern from scrat
 
 ## Install with one prompt
 
-Already in the editor? Choose **Canvas assistant → Copy for AI**, paste into Codex or Claude Code, and add what you want to draw. Your AI can install MCP if needed and connect to that canvas.
+Already in the editor? Choose **Canvas assistant → Copy for AI**, paste into Codex or Claude Code, and add what you want to draw. The prompt asks your AI to install MCP and the matching skill as needed, connect to this canvas and use the skill to draw.
 
 To install separately, send this message.
 
 ```text
-Install 幻彩拼豆 Canvas MCP from https://github.com/sunlightcold/magic-perler-canvas-mcp
+Follow https://github.com/sunlightcold/magic-perler-canvas-mcp/blob/main/INSTALL.en.md to install 幻彩拼豆 Canvas MCP and both drawing skills in this client. Use the matching skill when drawing.
 ```
 
-Once installed, tell your AI what to draw. New patterns open automatically. To continue a pattern, open it in your default browser.
+Tell your AI what to draw. New canvases open automatically. Existing patterns stay in their original tab.
 
 ## Prompts to try
 

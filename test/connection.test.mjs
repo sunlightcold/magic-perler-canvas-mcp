@@ -20,24 +20,106 @@ test('parallel test sites keep distinct launch targets', async () => {
 });
 await build({ entryPoints: ['src/shared.mts'], outfile: 'dist/test-shared.mjs', platform: 'node',
   target: 'node22', packages: 'external', format: 'esm', bundle: true });
-const { parseLaunch, exchangeKeys, channelKeys, randomKey, CANVAS_VERSION, SOCKET_PATH } =
+const { parseLaunch, exchangeKeys, channelKeys, randomKey, CANVAS_VERSION, SOCKET_PATH, DISCOVERY_PORTS, DISCOVERY_PATH } =
   await import('../dist/test-shared.mjs');
+
+async function discover() {
+  const records = await Promise.all(DISCOVERY_PORTS.map(async port => {
+    try {
+      const url = 'http://127.0.0.1:' + port + DISCOVERY_PATH;
+      const response = await fetch(url, { headers: { Origin: origin }, redirect: 'error', signal: AbortSignal.timeout(500) });
+      if (response.ok) return { url, setup: await response.json() };
+    } catch { /* No helper on this candidate. */ }
+  }));
+  return records.find(Boolean);
+}
 
 async function connectEditor(site, args = {}) {
   const host = await site.connect({}, await testHost(origin));
   assert.equal((await host.call('canvas_connect', args)).structuredContent.status, 'processing');
-  const setup = parseLaunch(new URL(launches(site.home)[0]).hash);
+  assert.equal(launches(site.home).length, 0);
+  const { setup } = await discover();
   return { host, setup };
 }
 
 const address = setup => 'ws://127.0.0.1:' + setup.port + SOCKET_PATH;
+
+test('installation guidance stays in the client and normal connections never ask for consent', async t => {
+  for (const kind of ['2d', '3d']) {
+    for (const name of ['canvas_connect', 'canvas_create']) {
+      const site = sandbox();
+      t.after(site.remove);
+      const host = await site.connect({}, await testHost(origin));
+      t.after(host.close);
+      const creating = name === 'canvas_create';
+      const args = creating ? { kind, requestId: 'start' } : { kind, editorRef: '123456abcdef' };
+      const first = await host.call(name, args);
+      assert.equal(first.structuredContent.status, 'processing');
+      assert.match(host.client.getInstructions(), /browserPermission/);
+      assert.equal(first.structuredContent.browserPermission, undefined);
+      assert.doesNotMatch(first.content[0].text, /设备上的应用|本地网络访问/);
+      const poll = creating ? await host.call('canvas_result', { scope: 'create', requestId: 'start' })
+        : await host.call('canvas_inspect');
+      assert.equal(poll.structuredContent.browserPermission, undefined);
+      assert.equal((await host.call(name, args)).structuredContent.browserPermission, undefined);
+      assert.equal(launches(site.home).length, creating ? 1 : 0);
+    }
+  }
+});
+
+test('only a pending request with browser evidence can send a single consent notice', async t => {
+  const entry = await testHost(origin);
+  async function pending(browserAccess) {
+    const site = sandbox();
+    t.after(site.remove);
+    const host = await site.connect({}, entry);
+    t.after(host.close);
+    const args = { browserAccess, editorRef: '123456abcdef' };
+    const connect = async (input = args) => (await host.call('canvas_connect', input)).structuredContent;
+    const check = async () => (await host.call('canvas_inspect')).structuredContent;
+    const first = await connect();
+    assert.equal(first.status, 'processing');
+    assert.equal(first.browserPermission, undefined);
+    assert.equal((await check()).browserPermission, undefined);
+    return { check, connect, first };
+  }
+  // The user granted access after copying but has not completed the socket handshake.
+  const granted = await pending('denied');
+  const { setup } = await discover();
+  assert.equal(setup.browserAccess, undefined);
+  const socket = new WebSocket(address(setup), { origin });
+  t.after(() => socket.terminate());
+  await once(socket, 'message');
+  const unknown = await pending();
+  // A fresh prompt from the same tab can clear an earlier permission hint.
+  const updated = await pending('denied');
+  const retry = await updated.connect({ editorRef: '123456abcdef' });
+  assert.equal(retry.status, 'processing');
+  await Promise.all(['denied', 'prompt'].map(async access => {
+    const { check, connect } = await pending(access);
+    // Another profile can discover every offer on this origin without opening the target editor.
+    await discover();
+    const notice = await waitFor(async () => (await check()).browserPermission, 9000);
+    assert.match(notice, access === 'denied' ? /网站设置/ : /允许/);
+    assert.equal((await check()).browserPermission, undefined);
+    assert.equal((await connect()).browserPermission, undefined);
+    assert.equal((await check()).browserPermission, undefined);
+  }));
+  for (const silent of [granted, unknown, updated]) {
+    const result = await silent.check();
+    assert.equal(result.state, 'connecting');
+    assert.equal(result.browserPermission, undefined);
+  }
+  const remaining = await unknown.connect();
+  assert.ok(remaining.expiresInMs < unknown.first.expiresInMs);
+});
 
 for (const platform of ['win32', 'darwin', 'linux']) test(platform + ' passes the whole invitation and rejects failed launches', async t => {
   const outfile = 'dist/test-launch-' + platform + '.mjs';
   await build({ entryPoints: ['src/creation.mts'], outfile, platform: 'node',
     target: 'node22', packages: 'external', format: 'esm', bundle: true, define: { 'process.platform': JSON.stringify(platform) } });
   const { openBrowser } = await import('../' + outfile);
-  const url = new URL('http://localhost:3000/design3d/#connect3d=v2.example.54321.example.123456abcdef');
+  const url = new URL('http://localhost:3000/design3d/#create3d=v2.example.54321.example');
   let exitCode = 1;
   const launcher = t.mock.method(childProcess, 'spawn', () => {
     const child = Object.assign(new EventEmitter(), { unref() {} });
@@ -150,20 +232,18 @@ test('automatic launches use canvas.v2 and reject v1 before granting access', as
   assert.equal(CANVAS_VERSION, 'canvas.v2');
   assert.equal(SOCKET_PATH, '/canvas/v2');
   assert.equal(setup.version, 'canvas.v2');
-  const fragment = new URL(launches(site.home)[0]).hash;
-  assert.match(fragment, /^#connect=v2\./);
-  assert.equal(parseLaunch(fragment.replace('v2.', 'v3.')), undefined);
-  assert.equal(parseLaunch(fragment.replace('v2.', 'v1.')), undefined);
+  assert.equal(setup.action, 'connect');
+  assert.equal((await fetch((await discover()).url, { headers: { Origin: 'https://other.invalid' } })).status, 404);
   await denied('ws://127.0.0.1:' + setup.port + '/canvas/v1', { origin });
   assert.equal((await handshake(setup, { version: 'canvas.v1' })).response, null);
   assert.equal((await host.call('canvas_inspect')).structuredContent.state, 'connecting');
   assert.equal((await handshake(setup)).response.launch, setup.launch);
 });
 
-test('only an explicit connect request opens the editor switchboard and it never starts a blank', async t => {
+test('direct connection never opens a page and an explicit create can supersede an unanswered request', async t => {
   const site = sandbox();
   t.after(site.remove);
-  const host = await site.connect({}, await testHost());
+  const host = await site.connect({}, await testHost(origin));
   t.after(host.close);
   assert.equal((await host.call('canvas_inspect')).structuredContent.code, 'NOT_CONNECTED');
   assert.equal(launches(site.home).length, 0);
@@ -171,10 +251,11 @@ test('only an explicit connect request opens the editor switchboard and it never
   for (const pending of await Promise.all([host.call('canvas_connect'), host.call('canvas_connect')])) {
     assert.equal(pending.structuredContent.status, 'processing');
   }
-  assert.equal(launches(site.home).length, 1);
-  assert.match(new URL(launches(site.home)[0]).hash, /^#connect=/);
-  assert.equal((await host.call('canvas_create', { requestId: 'other' })).structuredContent.code, 'SESSION_ACTIVE');
+  assert.ok(await discover());
+  assert.equal(launches(site.home).length, 0);
   assert.equal((await host.call('canvas_inspect')).structuredContent.state, 'connecting');
+  assert.equal((await host.call('canvas_create', { requestId: 'other' })).structuredContent.phase, 'opening');
+  assert.equal(launches(site.home).length, 1);
 });
 
 test('an explicit editor reference reaches only its own launch and is never silently replaced', async t => {
@@ -188,14 +269,14 @@ test('an explicit editor reference reaches only its own launch and is never sile
   }
   assert.equal(launches(site.home).length, 0);
   assert.equal((await host.call('canvas_connect', { editorRef })).structuredContent.status, 'processing');
-  const url = new URL(launches(site.home)[0]);
-  assert.equal(parseLaunch(url.hash).editorRef, editorRef);
-  assert.equal(parseLaunch(url.hash.replace('#connect=', '#create=')), undefined);
+  const { setup } = await discover();
+  assert.equal(setup.editorRef, editorRef);
   assert.equal((await host.call('canvas_connect', { editorRef })).structuredContent.status, 'processing');
   assert.equal((await host.call('canvas_connect', { editorRef: 'da7532a321bc' })).structuredContent.code, 'SESSION_ACTIVE');
   assert.equal((await host.call('canvas_connect')).structuredContent.code, 'SESSION_ACTIVE');
-  assert.equal(launches(site.home).length, 1);
-  const { ws, channel } = await handshake(parseLaunch(url.hash));
+  assert.equal(launches(site.home).length, 0);
+  const { ws, channel } = await handshake(setup);
+  assert.equal(await discover(), undefined);
   const closed = once(ws, 'close');
   ws.send(await channel.seal({
     kind: 'ready', editorRef: 'da7532a321bc', canvasId: 'wrong', revision: 1, colorSystem: 'MARD', width: 1, height: 1,
@@ -318,7 +399,44 @@ test('ending a new canvas drops the live receipt and bounds the deduplication pe
   assert.equal(ledger.prior(args), undefined);
 });
 
-test('does not launch a browser when another process holds the port', async () => {
+test('four occupied discovery ports leave the last one usable and exhaustion is recoverable', async t => {
+  const site = sandbox();
+  t.after(site.remove);
+  const host = await site.connect({}, await testHost(origin));
+  t.after(host.close);
+  const occupied = [];
+  for (const port of DISCOVERY_PORTS) {
+    const blocker = createServer(socket => socket.destroy());
+    blocker.listen(port, '127.0.0.1');
+    await once(blocker, 'listening');
+    occupied.push(blocker);
+    t.after(() => blocker.close());
+  }
+  assert.equal((await host.call('canvas_connect')).structuredContent.code, 'DISCOVERY_UNAVAILABLE');
+  assert.equal((await host.call('canvas_inspect')).structuredContent.code, 'NOT_CONNECTED');
+  assert.equal(launches(site.home).length, 0);
+  const free = occupied.at(-1);
+  free.close();
+  await once(free, 'close');
+  const result = await host.call('canvas_connect', { kind: '3d' });
+  assert.equal(result.structuredContent.status, 'processing');
+  const { setup, url } = await discover();
+  assert.equal(new URL(url).port, String(DISCOVERY_PORTS.at(-1)));
+  assert.equal(setup.kind, '3d');
+  for (const extra of [
+    { method: 'POST' }, { headers: { origin, forwarded: 'ignored' } },
+    { headers: { origin: 'https://pindou.ciya.club' } }, {},
+  ]) {
+    const rejected = await fetch(url, extra);
+    assert.equal(rejected.status, 404);
+    assert.equal(rejected.headers.get('access-control-allow-origin'), null);
+  }
+  assert.notEqual(setup.port, DISCOVERY_PORTS.at(-1));
+  assert.equal((await handshake(setup)).response.allowCreate, false);
+  assert.equal(launches(site.home).length, 0);
+});
+
+test('an occupied preferred port falls back to a bound random socket before opening the canvas', async () => {
   const site = sandbox();
   const server = createServer();
   server.listen(0, '127.0.0.1');
@@ -326,8 +444,11 @@ test('does not launch a browser when another process holds the port', async () =
   const host = await site.connect({ CANVAS_TEST_PORT: String(server.address().port) }, await testHost(origin));
   try {
     const result = await host.call('canvas_create', { requestId: 'busy' });
-    assert.equal(result.structuredContent.code, 'LAUNCH_FAILED');
-    assert.equal(launches(site.home).length, 0);
+    assert.equal(result.structuredContent.phase, 'opening');
+    const setup = parseLaunch(new URL(await waitFor(() => launches(site.home)[0])).hash);
+    assert.notEqual(setup.port, server.address().port);
+    assert.equal((await handshake(setup)).response.allowCreate, true);
+    assert.ok(server.listening);
   } finally {
     server.close();
     await host.close();
@@ -569,6 +690,10 @@ test('only protocol errors and documented field paths reach the client, includin
   }
   const valid = await reply({ kind: 'error', error: { code: 'INVALID_INPUT', field: 'ops.0.cells.1.code' } });
   assert.equal(valid.structuredContent.field, 'ops.0.cells.1.code');
+  const missing = await reply({ kind: 'error', error: { code: 'COLOR_NOT_ALLOWED' } });
+  assert.equal(missing.structuredContent.code, 'COLOR_NOT_ALLOWED');
+  assert.match(missing.structuredContent.message, /canvas_palette.*nextCursor/);
+  assert.match(missing.structuredContent.message, /exact/i);
   const rejected = await reply({ kind: 'result', result: { status: 'rejected', receipt: { code: 'PRIVATE_LABEL' } } });
   assert.doesNotMatch(JSON.stringify(rejected), /private.label/i);
   assert.equal(rejected.isError, true);

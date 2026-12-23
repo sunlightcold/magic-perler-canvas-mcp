@@ -2,6 +2,8 @@ import { ensure } from './drawing';
 import { CANVAS_MAJOR, CANVAS_VERSION } from './tools';
 
 export const SOCKET_PATH = '/canvas/' + CANVAS_MAJOR;
+export const DISCOVERY_PATH = SOCKET_PATH + '/discover';
+export const DISCOVERY_PORTS = [38621, 38622, 38623, 38624, 38625] as const;
 export const MAX_WIRE_BYTES = 2_097_152;
 export const RANDOM_KEY = /^[A-Za-z0-9_-]{43}$/;
 export const PUBLIC_KEY = /^B[A-Za-z0-9_-]{86}$/;
@@ -23,7 +25,7 @@ function decode(text: string) {
 
 export const randomKey = () => encode(crypto.getRandomValues(new Uint8Array(32)));
 
-// One ephemeral key pair per launch. Only the public key travels in the browser fragment.
+// Private keys are non-extractable and never leave the process or tab.
 const curve = { name: 'ECDH', namedCurve: 'P-256' };
 
 export async function exchangeKeys() {

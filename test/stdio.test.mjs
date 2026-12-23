@@ -23,6 +23,19 @@ test('stdio lists only the canvas tools before connecting and rejects out-of-sco
     'canvas_commit', 'canvas_connect', 'canvas_create', 'canvas_draw', 'canvas_draw_3d', 'canvas_history', 'canvas_inspect',
     'canvas_layer', 'canvas_model_3d', 'canvas_palette', 'canvas_read', 'canvas_read_3d', 'canvas_render', 'canvas_render_3d', 'canvas_result',
   ]);
+  const guidance = client.getInstructions();
+  const connect = tools.find(tool => tool.name === 'canvas_connect');
+  assert.match(connect.description, /90 seconds/);
+  assert.match(connect.description, /browser profile/);
+  assert.deepEqual(connect.inputSchema.properties.browserAccess.enum, ['prompt', 'denied']);
+  for (const [name, skill] of [
+    ['canvas_draw', 'draw-perler-pixel-art'],
+    ['canvas_draw_3d', 'design-3d-perler'],
+    ['canvas_model_3d', 'design-3d-perler'],
+  ]) {
+    assert.ok(guidance.includes(skill), 'Missing startup guidance for ' + skill);
+    assert.ok(tools.find(tool => tool.name === name).description.includes(skill), name + ' should identify its skill');
+  }
   const spatial = tools.find(tool => tool.name === 'canvas_draw_3d');
   const model = tools.find(tool => tool.name === 'canvas_model_3d');
   assert.match(model.description, /previewId/);

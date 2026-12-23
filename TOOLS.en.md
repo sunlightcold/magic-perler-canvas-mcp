@@ -8,9 +8,13 @@ The tools work on the connected canvas, including unsaved edits in the web edito
 
 ## Tool reference
 
+On first use, after a helper restart or more than 30 minutes after the last connection, open **AI** in the original editor and connect within 90 seconds. Use a copied prompt when working across browsers or profiles.
+
+Tell the user once in chat only if `canvas_inspect` returns `browserPermission` or the browser actually requests consent. A delay, timeout or reconnect alone does not indicate a permission issue.
+
 | Tool | Required inputs | Optional or conditional inputs | Usage and results |
 | --- | --- | --- | --- |
-| `canvas_connect` | None | `editorRef`, `kind` | Omit for the most recently used editor. For a copied prompt, pass the 12 lowercase hex digits after `#` as `editorRef`. Stop if that tab has closed or reloaded. Never retry without the reference. For `processing`, poll `canvas_inspect` at `retryAfterMs` while `connecting`, up to `expiresInMs`. |
+| `canvas_connect` | None | `editorRef`, `kind`, `browserAccess` | Defaults to 2D. Pass `kind: "3d"` for 3D. Without a reference, each browser profile selects its most recently used editor of that kind. For a copied prompt, pass the 12 lowercase hex digits after `#` as `editorRef` and include `browserAccess` only if present. Stop if that tab has closed or reloaded. Never retry without the reference. For `processing`, poll `canvas_inspect` at `retryAfterMs` while `connecting`, up to `expiresInMs`. |
 | `canvas_create` | `requestId` | `width`, `height`, `kind` | Create a blank local canvas and switch to it. For 3D pass `kind: "3d"` without dimensions. For 2D omit both dimensions for 50 × 50 cells or supply both as integers from 1 to 300. Returns `processing` or `ready` |
 | `canvas_inspect` | None | None | Pass `{}` for the state, canvas ID, revision, dimensions, target layer, limits, and available undo and redo IDs. A paused canvas returns only `state: "paused"` |
 | `canvas_palette` | `canvasId`, `expectedRevision` | `cursor`, `limit` | Read codes and hex values from `colors`. Pass `nextCursor` as the next `cursor` until it is `null`. The default page size is 64 colors, with a maximum of 128 |
@@ -230,10 +234,12 @@ async function undoRecolor(applied) {
 | `SETUP_REQUIRED` | Check the owner and permissions of the helper’s local directory. Only the current user should have read and write access |
 | `NOT_CONNECTED`, `SESSION_ENDED` | No canvas is connected. [Connect to the target pattern](INSTALL.en.md#start-drawing) to resume drawing |
 | `SESSION_ACTIVE`, `PROJECT_IN_USE` | Wait for the pending connection or check for another tab editing the same pattern |
+| `DISCOVERY_UNAVAILABLE` | Local discovery ports are unavailable. Keep the editor open and retry the same connection later |
 | `CREATED_NOT_BOUND` | Open the new pattern and call `canvas_connect` |
 | `PAUSED`, `EDITOR_BUSY` | Wait for the user to resume, finish the current action, or clear the selection, then inspect again |
 | `STALE_REVISION`, `PREVIEW_EXPIRED` | Read the canvas again, generate a fresh preview, and ask for approval again |
-| `INVALID_INPUT`, `OUT_OF_BOUNDS`, `COLOR_NOT_ALLOWED` | Check `field`, the canvas bounds and the current palette before retrying |
+| `INVALID_INPUT`, `OUT_OF_BOUNDS` | Check `field` and the canvas bounds before retrying |
+| `COLOR_NOT_ALLOWED` | Check codes and hex values across all pages of the destination `canvas_palette`. For an exact copy, enable missing colors in the editor first, then refresh the revision and palette |
 | `COLLISION`, `INVALID_GEOMETRY` | Check occupied cells, tab and slot alignment, and connectivity within each panel |
 | `OBJECT_LOCKED` | Check whether the object or its parent group is locked or hidden |
 | `NOT_TOP`, `HISTORY_UNAVAILABLE` | Leave the drawing as it is and check which actions can be undone or redone |

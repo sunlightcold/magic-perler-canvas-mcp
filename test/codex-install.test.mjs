@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { sandbox } from './client.mjs';
 import { codexHost, isolatedCodexOptions } from './codex.mjs';
 
@@ -40,6 +40,18 @@ test('Codex installs the verified file in a temporary profile and discovers it w
     const host = await codexHost(site.home);
     try {
       assert.deepEqual(host.tools.sort(), [...manifest.tools].sort());
+      const skills = Object.values(manifest.skills);
+      const installed = async () => (await host.listSkills()).filter(skill =>
+        skill.enabled && skills.some(expected => expected.name === skill.name));
+      assert.deepEqual(await installed(), []);
+      for (const { path, sha256 } of skills.flatMap(skill => [skill, ...skill.references])) {
+        const source = join('dist/release', path);
+        assert.equal(createHash('sha256').update(readFileSync(source)).digest('hex'), sha256);
+        const target = join(opts.env.CODEX_HOME, path);
+        mkdirSync(dirname(target), { recursive: true });
+        copyFileSync(source, target);
+      }
+      assert.deepEqual((await installed()).map(skill => skill.name).sort(), ['design-3d-perler', 'draw-perler-pixel-art']);
       const inspect = await host.call('canvas_inspect');
       assert.equal(inspect.structuredContent.code, 'NOT_CONNECTED');
     } finally {

@@ -1,11 +1,16 @@
 import { z } from 'zod';
 import { CANVAS_VERSION, identifier, LIMITS } from './tools';
 import { CanvasError } from './drawing';
-import { PUBLIC_KEY, RANDOM_KEY } from './secureChannel';
+import { MIN_PORT, PUBLIC_KEY, RANDOM_KEY } from './secureChannel';
 
 export const secret = z.string().regex(RANDOM_KEY);
 export const paletteSystem = z.string().regex(/^[\p{L}\p{N}_-]{1,32}$/u);
 const version = z.literal(CANVAS_VERSION);
+export const discoveryOffer = z.strictObject({
+  version, action: z.literal('connect'), kind: z.literal('3d').optional(),
+  launch: z.uuidv4(), port: z.int().min(MIN_PORT).max(65535), publicKey: z.string().regex(PUBLIC_KEY),
+  editorRef: z.string().regex(/^[0-9a-f]{12}$/).optional(),
+});
 export const challenge = z.strictObject({ version, server: secret });
 export const legacyAutoChallenge = challenge.extend({ version: z.literal('canvas.v1') });
 export const proof = z.strictObject({
@@ -18,7 +23,7 @@ export const accepted = z.strictObject({
 });
 export const publicErrorCode = z.enum([
   'CANCELLED', 'COLOR_NOT_ALLOWED', 'CREATED_NOT_BOUND', 'CREATE_FAILED', 'CREATE_IN_PROGRESS',
-  'EDITOR_BUSY', 'HISTORY_UNAVAILABLE', 'INTERNAL_ERROR', 'INVALID_INPUT', 'LAUNCH_FAILED',
+  'DISCOVERY_UNAVAILABLE', 'EDITOR_BUSY', 'HISTORY_UNAVAILABLE', 'INTERNAL_ERROR', 'INVALID_INPUT', 'LAUNCH_FAILED',
   'LAYER_HIDDEN', 'LAYER_LOCKED', 'LIMIT_EXCEEDED', 'NOT_CONNECTED', 'NOT_TOP', 'OUT_OF_BOUNDS',
   'PAUSED', 'PREVIEW_EXPIRED', 'PROJECT_IN_USE', 'RATE_LIMITED', 'REQUEST_ID_CONFLICT',
   'RESULT_UNKNOWN', 'SCOPE_DENIED', 'SESSION_ACTIVE', 'SESSION_ENDED', 'SETUP_REQUIRED',

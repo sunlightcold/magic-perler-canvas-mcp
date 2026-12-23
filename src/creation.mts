@@ -38,12 +38,12 @@ export function openBrowser(url: URL): Promise<void> {
   });
 }
 
-export function launchUrl(access: Access, launch: string, action: 'connect' | 'create' = 'create', editorRef?: string) {
+export function launchUrl(access: Access, launch: string) {
   const prefix = access.locale === 'zh' ? '' : '/' + access.locale;
   const path = access.kind === '3d' ? '/design3d/' : prefix + '/canvas/new';
   const kind = access.kind === '3d' ? '3d' : '';
-  const hash = `${action}${kind}=${CANVAS_MAJOR}.${launch}.${access.port}.${access.exchange.publicKey}`;
-  return new URL(path + '#' + hash + (editorRef ? '.' + editorRef : ''), access.origin);
+  const hash = `create${kind}=${CANVAS_MAJOR}.${launch}.${access.port}.${access.exchange.publicKey}`;
+  return new URL(path + '#' + hash, access.origin);
 }
 
 export class Creations {

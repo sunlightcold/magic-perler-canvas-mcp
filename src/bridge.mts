@@ -2,20 +2,32 @@ import { randomUUID } from 'node:crypto';
 import { accessFactory, type LaunchSettings, type Access } from './access.mts';
 import { Creations, launchUrl, openBrowser } from './creation.mts';
 import { listen, type Peer } from './socket.mts';
+import { publish } from './discovery.mts';
 import { PageRequests } from './rpc.mts';
 import { checkedReply } from './replies.mts';
 import { CanvasError, LIMITS, ensure, type Acceptance, type CanvasResult, type PageFrame, type ToolCall } from './shared.mts';
 import type { Bridge } from './stdio.mts';
 
+// A slow connection alone is not evidence of a missing browser grant.
+// Allow a full discovery round in case the user has granted it since copying.
+const permissionDelayMs = 6000;
+const consentMessages = {
+  prompt: '请提醒用户一次，若浏览器正在询问是否允许访问「设备上的应用」或「本地网络」，请在原画布选择「允许」。',
+  denied: '请提醒用户一次，若原画布仍阻止本机访问，可在地址栏左侧的网站设置中允许「设备上的应用」或「本地网络」。',
+};
+
 export function createBridge(home: string, launch = openBrowser, options: LaunchSettings = {}): Bridge {
   const create = new Creations(home);
   const temporary = accessFactory(home, options);
   const rpc = new PageRequests();
+  let discovery: ReturnType<typeof publish> | undefined;
   let listener: ReturnType<typeof listen> | undefined;
   let active: { kind: Access['kind']; peer: Peer; canvasId?: string; editorRef?: string } | undefined;
   let lastActivity = Date.now(), closed = false;
   let opening: { kind: Access['kind']; access: Promise<Access> } | undefined;
-  let invitation: { launch: string; editorRef?: string } | undefined;
+  let invitation: {
+    launch: string; editorRef?: string; browserAccess?: keyof typeof consentMessages; notified: boolean;
+  } | undefined;
   let expires = 0;
 
   async function automatic(kind: Access['kind'] = '2d') {
@@ -25,11 +37,17 @@ export function createBridge(home: string, launch = openBrowser, options: Launch
     finally { opening = undefined; }
   }
 
+  function stopDiscovery() {
+    discovery?.stop();
+    discovery = undefined;
+    invitation = undefined;
+  }
+
   function disconnect() {
     const peer = active?.peer;
     const socket = listener;
     active = undefined;
-    invitation = undefined;
+    stopDiscovery();
     listener = undefined;
     rpc.clear();
     peer?.close();
@@ -46,7 +64,7 @@ export function createBridge(home: string, launch = openBrowser, options: Launch
     const pending = create.pending;
     ensure(claim === (pending?.launch ?? invitation?.launch) && Date.now() < expires, 'SCOPE_DENIED');
     active = { peer, kind: setup.kind, editorRef: invitation?.editorRef };
-    invitation = undefined;
+    stopDiscovery();
     lastActivity = Date.now();
     if (pending) create.progress('creating');
     return {
@@ -125,11 +143,12 @@ export function createBridge(home: string, launch = openBrowser, options: Launch
     ensure(!closed && !signal.aborted, 'CANCELLED');
     refresh();
     if (request.name === 'canvas_connect') {
-      const { editorRef, kind = '2d' } = request.args;
-      const waiting = { status: 'processing', retryAfterMs: 1000, expiresInMs: LIMITS.openMs };
+      const { editorRef, browserAccess, kind = '2d' } = request.args;
+      const waiting = () => ({ status: 'processing', retryAfterMs: 1000, expiresInMs: Math.max(0, expires - Date.now()) });
       const existing = () => {
-        ensure(listener?.access.kind === kind && invitation?.editorRef === editorRef, 'SESSION_ACTIVE');
-        return waiting;
+        ensure(invitation && listener?.access.kind === kind && invitation.editorRef === editorRef, 'SESSION_ACTIVE');
+        invitation.browserAccess = browserAccess;
+        return waiting();
       };
       if (active?.canvasId && active.kind !== kind) end();
       if (active?.canvasId) {
@@ -146,19 +165,19 @@ export function createBridge(home: string, launch = openBrowser, options: Launch
       ensure(!closed && !signal.aborted, 'CANCELLED');
       if (invitation) return existing();
       ensure(!listener && !active, 'SESSION_ACTIVE');
-      const id = randomUUID();
-      const pending = { launch: id, editorRef };
+      const pending = { launch: randomUUID(), editorRef, browserAccess, notified: false };
       invitation = pending;
       const socket = start(setup);
       ensure(await socket.ready && invitation === pending, 'LAUNCH_FAILED');
-      try {
-        ensure(!signal.aborted, 'CANCELLED');
-        await launch(launchUrl(setup, id, 'connect', editorRef));
-      } catch (error) {
-        if (invitation === pending) end();
-        throw error instanceof CanvasError ? error : new CanvasError('LAUNCH_FAILED');
+      if (signal.aborted) {
+        end();
+        throw new CanvasError('CANCELLED');
       }
-      return waiting;
+      discovery = publish(setup, pending, () => {
+        if (invitation === pending) end();
+      });
+      ensure(await discovery.ready, 'DISCOVERY_UNAVAILABLE');
+      return waiting();
     }
     if (request.name === 'canvas_create') {
       const args = request.args;
@@ -169,9 +188,9 @@ export function createBridge(home: string, launch = openBrowser, options: Launch
       const prior = create.prior(args);
       if (prior) return creationReceipt(prior, signal, false);
       if (Boolean(create.pending)) throw new CanvasError('CREATE_IN_PROGRESS');
-      ensure(active === target && !invitation && (!active || active.canvasId), 'SESSION_ACTIVE');
+      ensure(active === target && (!active || active.canvasId), 'SESSION_ACTIVE');
       const pending = create.reserve(args);
-      if (active) disconnect();
+      if (active || invitation) disconnect();
       const socket = start(setup);
       if (await socket.ready && create.pending === pending) {
         if (signal.aborted) end('CANCELLED');
@@ -187,7 +206,15 @@ export function createBridge(home: string, launch = openBrowser, options: Launch
     if (!active && listener) await listener.ready;
     if (!active?.canvasId) {
       if (request.name === 'canvas_inspect' && !create.pending && (active || invitation)) {
-        return { state: 'connecting', retryAfterMs: 1000 };
+        const progress = { state: 'connecting', retryAfterMs: 1000 };
+        // Other profiles on the same origin can read discovery offers without connecting.
+        if (invitation?.browserAccess && !invitation.notified && listener && !listener.reached() &&
+            Date.now() >= expires - LIMITS.openMs + permissionDelayMs) {
+          const browserPermission = consentMessages[invitation.browserAccess];
+          invitation.notified = true;
+          return { ...progress, browserPermission };
+        }
+        return progress;
       }
       throw new CanvasError(create.pending ? 'CREATE_IN_PROGRESS' : 'NOT_CONNECTED');
     }

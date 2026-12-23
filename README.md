@@ -10,15 +10,15 @@
 
 ## 一句话安装
 
-已打开图纸时，点「画布助手 → 复制给 AI」，粘贴到 Codex 或 Claude Code，接着写想画什么。AI 会按需安装 MCP 并连接这张图。
+已打开图纸时，点「画布助手 → 复制给 AI」，粘贴到 Codex 或 Claude Code，接着写想画什么。指令会让 AI 按需安装 MCP 和这张图对应的 Skill，连接画布后按 Skill 绘制。
 
 也可以单独安装。
 
 ```text
-帮我安装幻彩拼豆画布 MCP，仓库在 https://github.com/sunlightcold/magic-perler-canvas-mcp
+请按 https://github.com/sunlightcold/magic-perler-canvas-mcp/blob/main/INSTALL.md 为当前客户端安装幻彩拼豆画布 MCP 和 2D、3D 绘制 Skill，画图时使用对应的 Skill。
 ```
 
-安装后直接告诉 AI 想画什么。新建时自动打开网站，续画时在默认浏览器中打开图纸即可。
+安装后直接告诉 AI 想画什么。新建会自动打开画布，续画就在原标签页进行。
 
 ## 试着这样说
 

@@ -17,7 +17,7 @@ npm run check
 | --- | --- |
 | `src/cli.mts`, `src/stdio.mts` | Terminal commands, tool descriptions, and MCP calls |
 | `src/protocol/` | `canvas.v2` inputs, drawing operations, messages, and encrypted channel |
-| `src/access.mts`, `src/socket.mts`, `src/bridge.mts` | Automatic connections, ephemeral keys and disconnection |
+| `src/access.mts`, `src/discovery.mts`, `src/socket.mts`, `src/bridge.mts` | Automatic connections, ephemeral keys and disconnection |
 | `src/creation.mts`, `src/rpc.mts`, `src/replies.mts` | Canvas creation, request handling, and response validation |
 | `src/updates.mts`, `src/updateMonitor.mts` | Release selection, compatibility checks, and update notices |
 
@@ -25,7 +25,7 @@ npm run check
 
 - `npm test` covers discovery, automatic connections, duplicate requests, disconnection, and update notices. Tests use temporary directories and simulated release metadata.
 - `npm run test:release` starts the single-file helper outside the source directory, checks file hashes and installation links, and compares both tool guides against `tools/list` for parameters, 2D drawing examples, and 3D operation names.
-- If you have the Codex CLI, run the command below. It uses a temporary configuration to test registration, discovery, update notices, handling incompatible versions, and server removal.
+- If you have the Codex CLI, run the command below. It uses a temporary configuration to test server registration, tool discovery, installation and discovery of both drawing skills, update notices, handling incompatible versions, and server removal.
 
 ```sh
 CANVAS_CODEX_BIN="$(command -v codex)" npm run test:codex
@@ -39,7 +39,9 @@ On a site with desktop drawing enabled, test both [creating a blank canvas and c
 
 The build copies `canvasCompatibility` from `package.json` into [install.json](install.json). Set `minimumHelperVersion` to the oldest supported helper and list the canvas protocols accepted by the editor in `supportedProtocols`. The helper version, canvas protocol, and a pattern’s `revision` are independent.
 
-Update both web editors before releasing the `canvas.v2` helper. New launches carry a `v2.` marker and use `/canvas/v2`. During migration, the editors can also recognize unversioned automatic launches with an ephemeral public key. Failed v2 connections never downgrade. Legacy pairing links are unsupported.
+Direct connections require both updated editors and helper version `0.1.0-preview.16` or later. The wire protocol remains `canvas.v2`. Only `canvas_create` launches a browser, using the `v2.` marker for a new canvas.
+
+While `canvas_connect` is pending, the helper picks a random port in `127.0.0.1:38621–38625` and skips occupied ports. The editor reads connection parameters from `/canvas/v2/discover`. Discovery closes on connection or timeout. Canvas data travels over a separate encrypted WebSocket on a system-assigned port. If the preferred `--port` is busy, the system assigns another port automatically.
 
 | Change | Release settings | Effect on older helpers |
 | --- | --- | --- |
@@ -53,7 +55,7 @@ The helper checks the 30 most recent GitHub releases for a matching ZIP and comp
 
 1. Match the versions in `package.json` and `package-lock.json`. Check that the compatibility range includes the current helper and protocol. Give each published build a unique version.
 2. Run `npm run build:release`. Review the version, filename, compatibility range, and SHA-256 in `dist/release/install.json`. Once verified, run `npm run prepare:release` to update the root manifest.
-3. Run `npm run check` again and verify `dist/release/SHA256SUMS`. Place these seven files at the root of the ZIP.
+3. Run `npm run check` again and verify `dist/release/SHA256SUMS`. Package these paths in the ZIP, preserving the two skill directories.
 
 ```text
 magic-perler-canvas-mcp-<version>.mjs
@@ -61,6 +63,13 @@ install.json
 INSTALL.md
 INSTALL.en.md
 red-bot.json
+skills/draw-perler-pixel-art/SKILL.md
+skills/design-3d-perler/SKILL.md
+skills/design-3d-perler/references/cases.md
+skills/design-3d-perler/references/characters.md
+skills/design-3d-perler/references/layers.md
+skills/design-3d-perler/references/panels.md
+skills/design-3d-perler/references/structures.md
 SHA256SUMS
 THIRD-PARTY-NOTICES.txt
 ```
