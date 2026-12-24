@@ -70,6 +70,7 @@ skills/design-3d-perler/references/characters.md
 skills/design-3d-perler/references/layers.md
 skills/design-3d-perler/references/panels.md
 skills/design-3d-perler/references/structures.md
+skills/design-3d-perler/references/support.md
 SHA256SUMS
 THIRD-PARTY-NOTICES.txt
 ```

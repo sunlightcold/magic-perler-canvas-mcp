@@ -1,10 +1,10 @@
 {
   "name": "magic-perler-canvas-mcp",
-  "version": "0.1.0-preview.16",
-  "tag": "v0.1.0-preview.16",
+  "version": "0.1.0-preview.17",
+  "tag": "v0.1.0-preview.17",
   "transport": "stdio",
-  "asset": "magic-perler-canvas-mcp-0.1.0-preview.16.mjs",
-  "sha256": "790265122f89d9b1fdfe989b03c922278568c9e5ff57f7760d58d8ce13b3c0f1",
+  "asset": "magic-perler-canvas-mcp-0.1.0-preview.17.mjs",
+  "sha256": "36691ee0c06a1f029ca40824bd254af20dca536e81944a9eac5fb3f36eba82e3",
   "node": ">=22.16",
   "command": "node",
   "args": [
@@ -27,7 +27,7 @@
     "3d": {
       "name": "design-3d-perler",
       "path": "skills/design-3d-perler/SKILL.md",
-      "sha256": "b05649f3fb1b24a11aa5a1e54d3d859555d173f68a3f38735756fa332a940a8c",
+      "sha256": "ed480fd622ed1dddbe4bff17fedc8ceadd69129a522bff47b979a507ccf9cc86",
       "references": [
         {
           "path": "skills/design-3d-perler/references/cases.md",
@@ -47,7 +47,11 @@
         },
         {
           "path": "skills/design-3d-perler/references/structures.md",
-          "sha256": "b30ed8d46cd49d5bf7d7f66ed2acfbfc3d5f1b3a91f598585c0627095923b3c3"
+          "sha256": "78f9e6b1bc5098c2ba3ad9261f94225818a60e66371919b31646651658d8c042"
+        },
+        {
+          "path": "skills/design-3d-perler/references/support.md",
+          "sha256": "c4e73f68cfb39f09884a54c5ada230d972ba6508713dc29b089188c0674b75a0"
         }
       ]
     }
